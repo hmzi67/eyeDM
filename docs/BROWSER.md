@@ -33,7 +33,7 @@ All but `url` are optional. `file_name`, `mime` and `size` are hints only.
 PAGE: `url` (required, http/https), `title` (at most 300 characters, a hint only), `streams` (at most 5
 addresses, http/https), `user_agent`. Replies as for `add`.
 
-Reply: `{"v":1,"ok":true,"version":"0.3.0"}` or `{"v":1,"ok":false,"error":CODE}`, CODE one of
+Reply: `{"v":1,"ok":true,"version":"0.4.0"}` or `{"v":1,"ok":false,"error":CODE}`, CODE one of
 `bad_request`, `not_installed`, `no_answer`, `closing`, `refused`.
 `ok` to `add` means the running app has taken the items; only then may the add-on cancel the
 browser's own download. On any other outcome the browser's download must simply go on.
@@ -54,8 +54,8 @@ line, to a log or to a file in the clear.
   windows unless the user allowed the add-on there.
 - No remote code, no analytics, no contact with any server.
 - Videos of streaming sites, whose player has no plain file, go by the `video` message; see
-  [VIDEO.md](VIDEO.md). Not supported: DRM-protected media, live streams, playlists and videos that
-  need a login.
+  [VIDEO.md](VIDEO.md). The add-on shows no button for live broadcasts and playlists, whose address
+  goes into the app. Not supported: DRM-protected media and videos that need a login.
 
 ## Details of the host and app
 
