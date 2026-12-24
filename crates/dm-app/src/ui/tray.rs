@@ -1,6 +1,6 @@
 //! Hidden top-level window: engine wake-ups, timer, tray icon, clipboard and other launches.
-use super::handed;
 use super::main_window::{self, cmd};
+use super::{handed, small};
 use crate::app::{app, try_app, App};
 use crate::win32::dialog::Show;
 use crate::win32::instance::Incoming;
@@ -72,21 +72,41 @@ pub fn apply_options() {
     }
 }
 
+/// The question before exiting. `live` of the `active` ones are recordings, which end by it.
+fn exit_question(active: usize, live: usize, lost: &[String]) -> String {
+    let others = active - live;
+    let ends = match live {
+        0 => return model::exit_question(active, lost),
+        1 => "The recording ends and is kept. EyeDM finishes its file when it next starts.",
+        _ => "The recordings end and are kept. EyeDM finishes their files when it next starts.",
+    };
+    if others > 0 {
+        return format!("{}\n\n{ends}", model::exit_question(others, lost));
+    }
+    let (what, them) = match live {
+        1 => ("1 recording is".into(), "it"),
+        n => (format!("{n} recordings are"), "them"),
+    };
+    format!("{what} still running. Exit and stop {them}?\n\n{ends}")
+}
+
 /// Asks if needed, then closes everything. What the browser has handed over is saved first. The engine saves its state on another thread.
 pub fn quit() {
     let a = app();
     if a.quitting.get() {
         return;
     }
-    let (active, lost) = a.with_list(|d, _| {
+    let (active, live, lost) = a.with_list(|d, _| {
         // One that waits for an answer is not running, and asks again when it is resumed.
-        let on = d
-            .values()
-            .filter(|i| model::is_active(&i.status) && i.status != Status::WaitingUser);
-        (on.count(), model::lost_by_stopping(d.values()))
+        let on = || {
+            d.values()
+                .filter(|i| model::is_active(&i.status) && i.status != Status::WaitingUser)
+        };
+        let live = on().filter(|i| small::recording(i));
+        (on().count(), live.count(), small::lost(d.values()))
     });
     if active > 0 {
-        let q = model::exit_question(active, &lost);
+        let q = exit_question(active, live, &lost);
         if !message_box(a.main.get(), "Exit EyeDM", &q, BoxKind::YesNoWarn) {
             return;
         }
@@ -175,7 +195,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                     Some(u) if urls::video_page(&u).is_some() => {
                         super::video::open_url(&u, Show::Quiet)
                     }
-                    Some(u) if super::refresh::paste(&u) => {}
+                    // Not even a window that waits for a new link can use a playlist.
+                    Some(u) if !urls::is_video_list(&u) && super::refresh::paste(&u) => {}
                     Some(u) => super::add_url::offer(u),
                     None => {}
                 }
@@ -238,5 +259,21 @@ fn menu(at: (i32, i32)) {
     unsafe { SetForegroundWindow(a.hidden.0) };
     if let Some(id) = main_window::popup(a.hidden, items, at, Some(cmd::SHOW)) {
         main_window::command(id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exit_says_that_a_recording_is_kept() {
+        let a = ["a.bin".to_owned()];
+        assert_eq!(exit_question(2, 0, &a), model::exit_question(2, &a));
+        let t = exit_question(1, 1, &[]);
+        assert!(t.starts_with("1 recording is") && t.contains("ends and is kept"));
+        assert!(!t.contains("You can continue"));
+        let t = exit_question(3, 2, &a);
+        assert!(t.starts_with("1 download is") && t.contains("a.bin"));
+        assert!(t.contains("recordings end and are kept"));
     }
 }

@@ -33,6 +33,7 @@ macro_rules! zeroable {
 zeroable!(
     windows_sys::Win32::Security::TOKEN_PRIVILEGES,
     MSG,
+    TBBUTTONINFOW,
     RECT,
     POINT,
     SIZE,

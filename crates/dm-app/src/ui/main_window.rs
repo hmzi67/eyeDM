@@ -136,6 +136,8 @@ struct Main {
     /// Room the buttons need with their words, and whether they are without them now.
     tools_width: Cell<i32>,
     short_tools: Cell<bool>,
+    /// The button to pause says "Stop", because only recordings are selected.
+    stop_ends: Cell<bool>,
     view: RefCell<Vec<DownloadId>>,
     filter: Cell<Filter>,
     query: RefCell<String>,
@@ -344,8 +346,9 @@ pub fn limiter_items() -> Vec<M> {
         M::Cmd(cmd::LIMIT_SET, "&Set the limit...".into()),
     ]
 }
-/// The whole program in one menu. The queues to start and to stop are given.
-fn main_menu(start: Vec<M>, stop: Vec<M>) -> Vec<M> {
+/// The whole program in one menu. The queues to start and to stop are given, and what pausing
+/// the selection does.
+fn main_menu(start: Vec<M>, stop: Vec<M>, pause: &str) -> Vec<M> {
     use M::*;
     let c = |id, s: &str| Cmd(id, s.into());
     let arrange = ARRANGE
@@ -371,7 +374,7 @@ fn main_menu(start: Vec<M>, stop: Vec<M>) -> Vec<M> {
                 c(cmd::OPEN_FOLDER, "Open &folder\tCtrl+Enter"),
                 Sep,
                 c(cmd::RESUME, "&Resume\tCtrl+R"),
-                c(cmd::STOP, "&Pause\tCtrl+S"),
+                c(cmd::STOP, &format!("{pause}\tCtrl+S")),
                 c(cmd::REMOVE, "Re&move\tDel"),
                 c(cmd::REDOWNLOAD, "&Download again"),
                 c(cmd::NEW_LINK, "&Get a new link..."),
@@ -433,7 +436,11 @@ fn button_menu(id: u16) {
             M::Sep,
             M::Cmd(cmd::SCHEDULER, "S&chedule...".into()),
         ],
-        _ => main_menu(queue_items(cmd::Q_START), queue_items(cmd::Q_STOP)),
+        _ => main_menu(
+            queue_items(cmd::Q_START),
+            queue_items(cmd::Q_STOP),
+            pause_text(recordings()),
+        ),
     };
     if let Some(id) = popup(w, items, (p.x, p.y), None) {
         command(id);
@@ -496,6 +503,24 @@ fn selection() -> Vec<DownloadId> {
 fn selected_caps() -> Caps {
     let s = selection();
     app().with_list(|d, _| model::caps(&s.iter().filter_map(|i| d.get(i)).collect::<Vec<_>>()))
+}
+/// Whether some, and whether all, of the selected downloads that can be stopped are recordings,
+/// which end by it.
+fn recordings() -> (bool, bool) {
+    let s = selection();
+    app().with_list(|d, _| {
+        let on = s.iter().filter_map(|i| d.get(i));
+        let on: Vec<_> = on.filter(|i| model::can_stop(&i.status)).collect();
+        let live = on.iter().filter(|i| small::recording(i)).count();
+        (live > 0, live > 0 && live == on.len())
+    })
+}
+fn pause_text((some, all): (bool, bool)) -> &'static str {
+    match (some, all) {
+        (_, true) => "Sto&p and keep the recording",
+        (true, _) => "&Pause, and end the recording",
+        _ => "&Pause",
+    }
 }
 fn queue_at(id: u16, base: u16) -> Option<QueueInfo> {
     app()
@@ -561,6 +586,23 @@ fn update_tools() {
         if (t.send(TB_ISBUTTONENABLED, id as usize, 0) != 0) != on {
             t.send(TB_ENABLEBUTTON, id as usize, on as isize);
         }
+    }
+    let ends = recordings().1;
+    if me.stop_ends.replace(ends) != ends {
+        // For the tip and screen readers; what is seen comes from `draw_tool`.
+        let text = wide(if ends { "Stop" } else { "Pause" });
+        let b = TBBUTTONINFOW {
+            cbSize: size_of::<TBBUTTONINFOW>() as u32,
+            dwMask: TBIF_TEXT,
+            pszText: text.as_ptr() as *mut u16,
+            ..zero()
+        };
+        t.send(
+            TB_SETBUTTONINFOW,
+            cmd::STOP as usize,
+            &b as *const _ as isize,
+        );
+        t.invalidate();
     }
 }
 
@@ -635,7 +677,7 @@ pub fn command(id: u16) {
             if v.is_empty() {
                 small::notice(
                     "No addresses found",
-                    "The clipboard has no http or https addresses.\n\n\
+                    "The clipboard has no http, https or ftp addresses.\n\n\
                      Copy some text that contains links, then choose this command again.",
                 );
             } else {
@@ -646,7 +688,8 @@ pub fn command(id: u16) {
         cmd::IMPORT => import(w),
         cmd::EXIT => tray::quit(),
         cmd::STOP => {
-            small::stop(w, sel);
+            let told = recordings().1;
+            small::stop(w, sel, told);
         }
         cmd::STOP_ALL => small::stop_all(w),
         cmd::RESUME => resume(&sel),
@@ -858,7 +901,7 @@ fn import(w: Wnd) {
         Ok(v) if !v.is_empty() => batch::open(v),
         Ok(_) => small::notice(
             "No addresses found",
-            "The file has no http or https addresses.",
+            "The file has no http, https or ftp addresses.",
         ),
         Err(e) => small::notice("The file could not be read", &e),
     }
@@ -1195,6 +1238,7 @@ fn fill_tools() {
         tool.send(TB_GETITEMRECT, TOOLS.len() - 1, &mut r as *mut _ as isize);
         me.tools_width.set(r.right);
     }
+    me.stop_ends.set(false);
     update_tools();
 }
 /// A picture in one colour, made once.
@@ -1320,6 +1364,11 @@ unsafe fn draw_tool(lp: isize) -> isize {
             let id = c.dwItemSpec as u16;
             let Some((_, name, art)) = TOOLS.iter().find(|x| x.0 == id) else {
                 return CDRF_DODEFAULT as isize;
+            };
+            let name = if id == cmd::STOP && me.stop_ends.get() {
+                &"Stop"
+            } else {
+                name
             };
             let on = c.uItemState & CDIS_DISABLED == 0;
             let r = theme::rect(
@@ -1756,7 +1805,7 @@ fn context_menu(w: Wnd, lp: isize) {
         Sep,
         c(cmd::PROGRESS, "Show pro&gress"),
         c(cmd::RESUME, "Resu&me"),
-        c(cmd::STOP, "&Pause"),
+        c(cmd::STOP, pause_text(recordings())),
         c(cmd::REDOWNLOAD, "&Download again"),
         c(cmd::NEW_LINK, "Get a &new link..."),
         c(cmd::REMOVE, "&Remove..."),
@@ -2007,7 +2056,7 @@ mod tests {
             }
         }
         let mut ids = vec![];
-        walk(&main_menu(vec![], vec![]), &mut ids);
+        walk(&main_menu(vec![], vec![], "&Pause"), &mut ids);
         let n = ids.len();
         ids.sort();
         ids.dedup();

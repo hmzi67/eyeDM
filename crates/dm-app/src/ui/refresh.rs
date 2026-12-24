@@ -201,7 +201,7 @@ impl Dialog for Refresh {
             LINK if code == EN_CHANGE && self.probe.get().is_none() => self.buttons(),
             IDOK if self.probe.get().is_none() => {
                 let Some(u) = urls::parse_typed(&w.get(LINK)) else {
-                    w.set(STATUS, "This is not an http or https address.");
+                    w.set(STATUS, "This is not an http, https or ftp address.");
                     return w.item(LINK).focus();
                 };
                 let (url, credentials) = urls::split_login(&u);

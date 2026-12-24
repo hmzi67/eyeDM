@@ -77,30 +77,62 @@ pub fn notice_as(title: &str, text: &str, how: Show) {
 
 // ---- Stopping ----
 
-/// Every way of stopping comes through here, so that none loses data without asking.
-/// `affected` picks the downloads that would stop. False = the user decided against it.
-fn may_stop(owner: Wnd, affected: impl Fn(&DownloadInfo) -> bool) -> bool {
-    let lost = app().with_list(|d, _| model::lost_by_stopping(d.values().filter(|i| affected(i))));
-    model::loss_warning(&lost).is_none_or(|t| {
-        let q = format!("{t}\n\nStop anyway?");
-        message_box(owner, "Stop", &q, BoxKind::YesNoWarn)
-    })
+/// A live broadcast that is being recorded: stopping ends it for good, and what there is of it
+/// is kept.
+pub fn recording(i: &DownloadInfo) -> bool {
+    i.live && model::can_stop(&i.status)
 }
-pub fn stop(owner: Wnd, ids: Vec<DownloadId>) -> bool {
-    let go = may_stop(owner, |i| ids.contains(&i.id));
+/// What would be lost by stopping. The engine calls a recording not resumable too, but keeps it.
+pub fn lost<'a>(affected: impl Iterator<Item = &'a DownloadInfo>) -> Vec<String> {
+    model::lost_by_stopping(affected.filter(|i| !i.live))
+}
+fn ends_warning(names: &[String]) -> Option<String> {
+    const MOST: usize = 10;
+    let more = match names.len() {
+        0 => return None,
+        n if n > MOST => format!("\n...and {} more", n - MOST),
+        _ => String::new(),
+    };
+    let list = names[..names.len().min(MOST)].join("\n");
+    Some(format!(
+        "A live recording ends when it is stopped. What was recorded until then is kept, but it \
+         cannot go on later:\n\n{list}{more}"
+    ))
+}
+/// Every way of stopping comes through here, so that none loses data without asking.
+/// `affected` picks the downloads that would stop. `told` = the user has just read that this ends
+/// a recording. False = the user decided against it.
+fn may_stop(owner: Wnd, told: bool, affected: impl Fn(&DownloadInfo) -> bool) -> bool {
+    let (lost, ends) = app().with_list(|d, _| {
+        let all = || d.values().filter(|i| affected(i));
+        let ends = all().filter(|i| recording(i) && !told);
+        (
+            lost(all()),
+            ends.map(|i| i.file_name.clone()).collect::<Vec<_>>(),
+        )
+    });
+    let t: Vec<_> = [model::loss_warning(&lost), ends_warning(&ends)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let q = format!("{}\n\nStop anyway?", t.join("\n\n"));
+    t.is_empty() || message_box(owner, "Stop", &q, BoxKind::YesNoWarn)
+}
+pub fn stop(owner: Wnd, ids: Vec<DownloadId>, told: bool) -> bool {
+    let go = may_stop(owner, told, |i| ids.contains(&i.id));
     if go {
         app().send(Command::Stop(ids));
     }
     go
 }
 pub fn stop_all(owner: Wnd) {
-    if may_stop(owner, |_| true) {
+    if may_stop(owner, false, |_| true) {
         app().send(Command::StopAll);
     }
 }
 /// Stopping a queue also stops its running downloads.
 pub fn stop_queue(owner: Wnd, q: QueueId) {
-    if may_stop(owner, |i| i.queue == Some(q)) {
+    if may_stop(owner, false, |i| i.queue == Some(q)) {
         app().send(Command::StopQueue(q));
     }
 }
