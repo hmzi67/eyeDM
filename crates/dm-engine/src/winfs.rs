@@ -81,6 +81,13 @@ pub fn mark_from_internet(file: &Path) {
     let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
 }
 
+/// Names this start of the system, if what was written to `dir` cannot get lost while it lasts.
+/// Windows has nothing dependable: the time it started follows the clock, which may be wrong
+/// after a power cut. So there only flushed data counts after a crash.
+pub fn boot_id(_dir: &Path) -> Option<String> {
+    None
+}
+
 /// Volume serial number and file number.
 pub type FileId = (u32, u64);
 

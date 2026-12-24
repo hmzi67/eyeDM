@@ -16,9 +16,19 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 pub const OVERLAP: u64 = 64;
-/// Time from one flush to the next. A new connection starts at one second and doubles up
-/// to this, so that even a program that keeps crashing early gets ahead.
-const SYNC_EVERY: Duration = Duration::from_secs(5);
+/// Compared at once where only the data itself tells whether the file has changed: the server
+/// gives no ETag or Last-Modified, or not the one we know.
+const WIDE: u64 = 4096;
+/// Requests for that when a download goes on, each on a connection of its own.
+const PLACES: u64 = 12;
+/// A slow server is not asked for more of them after this. The response with the data waits.
+const CHECK_TIME: Duration = Duration::from_secs(5);
+/// Time from one flush to the next, which is what a power cut costs. On a slow disk it is
+/// `SYNC_SHARE` times as long as the last flush took, so that flushing stays at 2 % of the
+/// time, but never more than `SYNC_MOST`.
+const SYNC_EVERY: Duration = Duration::from_secs(1);
+const SYNC_MOST: Duration = Duration::from_secs(5);
+const SYNC_SHARE: u32 = 50;
 
 #[derive(Debug)]
 pub struct Failure {
@@ -37,13 +47,13 @@ pub struct Failure {
 pub enum End {
     Done,
     Cancelled,
-    /// 64 bytes of ours differ from the server's. `vouched`: by its validators it is still
+    /// Bytes of ours differ from the server's. `vouched`: by its validators it is still
     /// the same file, so only this segment is suspect.
     Mismatch {
         seg: u32,
         vouched: bool,
     },
-    /// The extra request that compares 64 bytes did not get through.
+    /// The extra request that compares bytes did not get through.
     CheckFailed(Failure),
     /// Try again at once: the server objected to the Range header.
     WithoutRange,
@@ -263,6 +273,49 @@ fn unusable(v: Verdict, asked: &Asked, r: &http::Response) -> End {
     }
 }
 
+/// Data on disk that belongs together.
+struct Stretch {
+    /// Its place in the finished file.
+    start: u64,
+    len: u64,
+    path: PathBuf,
+    /// Where it begins in `path`.
+    base: u64,
+}
+
+impl Stretch {
+    fn read(&self, off: u64, len: u64) -> Option<(u64, Vec<u8>)> {
+        let mut f = File::open(&self.path).ok()?;
+        f.seek(SeekFrom::Start(self.base + off)).ok()?;
+        let mut b = vec![0; len as usize];
+        f.read_exact(&mut b).ok()?;
+        Some((self.start + off, b))
+    }
+}
+
+/// Spreads `PLACES` evenly over stretches of these lengths, the first and the last bytes among
+/// them. Each is (stretch, position in it, length). The order is such that the first few alone
+/// are spread as well. The last bytes come first, as changed files often begin the same.
+fn spread(lens: &[u64]) -> Vec<(usize, u64, u64)> {
+    let total: u64 = lens.iter().sum();
+    let place = |n: u64| {
+        let mut at = (total.checked_sub(1)? as u128 * n as u128 / (PLACES - 1) as u128) as u64;
+        let i = lens.iter().position(|len| {
+            let here = at < *len;
+            at -= if here { 0 } else { *len };
+            here
+        })?;
+        let len = lens[i].min(WIDE);
+        Some((i, at.min(lens[i] - len), len))
+    };
+    let mut all: Vec<_> = (0..PLACES).rev().filter_map(place).collect();
+    all.dedup();
+    (0..3)
+        .flat_map(|k| all.iter().skip(k).step_by(3))
+        .copied()
+        .collect()
+}
+
 /// Everything about a request that stays the same for one connection.
 struct Link<'a> {
     agent: &'a ureq::Agent,
@@ -281,7 +334,7 @@ pub struct Job {
     pub number: u8,
     pub seg: u32,
     pub fresh: bool,
-    /// Compare 64 bytes before asking for data, not while the response waits.
+    /// Compare before asking for data, not while the response waits.
     pub check_first: bool,
     pub cancel: Arc<AtomicBool>,
 }
@@ -335,7 +388,7 @@ impl Job {
                 Ok(a) => a,
                 Err(e) => return fatal(e),
             };
-        let (url, referer, browser, own, asked, overlap) = {
+        let (url, referer, browser, own, asked, overlap, prove) = {
             let mut core = lock(&self.shared.core);
             let Some(seg) = core.table.get(self.seg).cloned() else {
                 return End::Cancelled;
@@ -344,13 +397,19 @@ impl Job {
             if have < OVERLAP {
                 core.table.reset(self.seg);
             }
-            let overlap = if have < OVERLAP { 0 } else { OVERLAP };
+            let r = &core.rec;
+            // As in `vouched`.
+            let marked = r.etag.as_deref().is_some_and(is_strong_etag);
+            let overlap = match marked || r.last_modified.is_some() {
+                _ if have < OVERLAP => 0,
+                true => OVERLAP,
+                false => have.min(WIDE),
+            };
             let from = if overlap > 0 {
                 seg.pos - overlap
             } else {
                 seg.start
             };
-            let r = &core.rec;
             let last = core.piece.map(|n| from + n - 1);
             let range = if self.fresh {
                 (!r.no_range).then_some((0, last))
@@ -381,6 +440,7 @@ impl Job {
                 core.credentials.clone(),
                 asked,
                 overlap,
+                !self.fresh && core.unproven,
             )
         };
         if self.cancelled() {
@@ -401,12 +461,21 @@ impl Job {
         };
         // New territory next to data we already have: is it still the same file?
         let new_ground = !self.fresh && overlap == 0;
-        let mut checked = false;
-        if new_ground && self.check_first {
-            if let Err(e) = self.check(&link, &asked) {
-                return e;
+        let mut to_check = new_ground || prove;
+        if to_check && self.check_first {
+            match self.check(&link, &asked, prove) {
+                // The response with the data begins with bytes to compare. That must do.
+                Err(End::CheckFailed(_)) if !new_ground => {}
+                Err(e) => return e,
+                // Not once more if the data request after it is refused.
+                Ok(()) => lock(&self.shared.core).unproven = false,
             }
-            checked = true;
+            to_check = false;
+            if !new_ground {
+                if let Err(e) = self.pause() {
+                    return e;
+                }
+            }
         }
         let mut if_range = if self.fresh {
             None
@@ -455,12 +524,13 @@ impl Job {
             }
         };
         let vouched = vouched(&asked, &resp.head);
-        if new_ground && !vouched && !checked {
+        if to_check && !vouched {
             // With the response already open, a change before it was sent is noticed too.
-            if let Err(e) = self.check(&link, &asked) {
+            if let Err(e) = self.check(&link, &asked, prove) {
                 return e;
             }
         }
+        lock(&self.shared.core).unproven = false;
         if new_ground {
             self.settle(&resp.head);
         }
@@ -525,35 +595,87 @@ impl Job {
         })
     }
 
-    /// Compares 64 bytes we have with the server's. For servers without validators this
-    /// is the only sign of a changed file, so a change that leaves these bytes alone
-    /// goes unnoticed. So does one that happens between a check sent *before* the data
+    /// Compares data we have with the server's: the end of the longest stretch, or `all`, which
+    /// is `PLACES` places spread over everything there is. That happens once each time a
+    /// download goes on. For servers without validators this and the bytes before the point
+    /// where each segment goes on are the only signs of a changed file. So a change that leaves
+    /// all of these alone goes unnoticed; there are fewer if the server is slow or refuses so
+    /// many requests. So does a change that happens between a check sent *before* the data
     /// request (`check_first`, for servers that allow a single connection) and that request.
-    fn check(&self, link: &Link, known: &Asked) -> Result<(), End> {
+    fn check(&self, link: &Link, known: &Asked, all: bool) -> Result<(), End> {
         self.set_state(ConnState::Verifying);
-        let failed = |e: End| match e {
-            End::Failed(f) => End::CheckFailed(f),
-            e => e,
+        let have = self.stretches();
+        let places = if all {
+            let lens: Vec<u64> = have.iter().map(|s| s.len).collect();
+            spread(&lens)
+        } else {
+            let most = (0..have.len()).max_by_key(|i| have[*i].len);
+            let end = |i: usize| {
+                let len = have[i].len.min(WIDE);
+                (i, have[i].len - len, len)
+            };
+            most.map(end).into_iter().collect()
         };
-        let Some((at, ours)) = self.sample() else {
+        let ours: Vec<_> = places
+            .into_iter()
+            .filter_map(|(i, off, len)| have[i].read(off, len))
+            .collect();
+        if ours.is_empty() {
             return Err(transient(
                 EngineError::Protocol("nothing to compare yet".into()),
                 false,
             ));
-        };
+        }
+        let started = Instant::now();
+        for (n, (at, ours)) in ours.iter().enumerate() {
+            let mut tries = 0;
+            while let Err(e) = self.compare(link, known, *at, ours) {
+                let End::Failed(f) = e else { return Err(e) };
+                // Nobody else is at work while `all` is compared, so asking again can help.
+                if n == 0 && !(all && self.check_first) {
+                    return Err(End::CheckFailed(f));
+                }
+                tries += 1;
+                if tries > 3 || started.elapsed() > CHECK_TIME {
+                    return match n {
+                        0 => Err(End::CheckFailed(f)),
+                        _ => Ok(()),
+                    };
+                }
+                self.pause()?;
+            }
+            if started.elapsed() > CHECK_TIME {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// A server that allows a single connection may count the last one a little longer.
+    fn pause(&self) -> Result<(), End> {
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(50));
+            if self.cancelled() {
+                return Err(End::Cancelled);
+            }
+        }
+        Ok(())
+    }
+
+    fn compare(&self, link: &Link, known: &Asked, at: u64, ours: &[u8]) -> Result<(), End> {
         let asked = Asked {
-            range: Some((at, Some(at + OVERLAP - 1))),
+            range: Some((at, Some(at + ours.len() as u64 - 1))),
             ..known.clone()
         };
-        let mut r = self.send(link, asked.range, None).map_err(failed)?;
+        let mut r = self.send(link, asked.range, None)?;
         match judge(&asked, &r.head) {
             Verdict::Continue => {}
-            v => return Err(failed(unusable(v, &asked, &r))),
+            v => return Err(unusable(v, &asked, &r)),
         }
-        let mut theirs = [0u8; OVERLAP as usize];
+        let mut theirs = vec![0; ours.len()];
         r.body
             .read_exact(&mut theirs)
-            .map_err(|e| failed(transient(http::body_error(e), false)))?;
+            .map_err(|e| transient(http::body_error(e), false))?;
         if ours != theirs {
             return Err(End::Mismatch {
                 seg: self.seg,
@@ -563,29 +685,34 @@ impl Job {
         Ok(())
     }
 
-    /// The last 64 bytes on disk of the segment with the most data, and their position.
-    fn sample(&self) -> Option<(u64, [u8; OVERLAP as usize])> {
-        let mut found: Vec<(u64, u64, PathBuf, u64)> = {
+    /// What there is on disk, but for pieces too short to compare.
+    fn stretches(&self) -> Vec<Stretch> {
+        let all: Vec<Stretch> = {
             let core = lock(&self.shared.core);
             let joined = core.rec.assembly.as_ref();
             let segs = core.table.segs().iter().enumerate();
-            segs.map(|(i, s)| match joined {
-                Some(a) if i < a.done_segs => (s.done(), s.start, a.part.clone(), s.start),
-                _ => (s.done(), s.start, seg_path(&self.shared.folder, s.id), 0),
+            segs.map(|(i, s)| {
+                let (path, base) = match joined {
+                    Some(a) if i < a.done_segs => (a.part.clone(), s.start),
+                    _ => (seg_path(&self.shared.folder, s.id), 0),
+                };
+                Stretch {
+                    start: s.start,
+                    len: s.done(),
+                    path,
+                    base,
+                }
             })
             .collect()
         };
-        found.sort_by_key(|(done, ..)| std::cmp::Reverse(*done));
-        found.into_iter().find_map(|(done, start, path, base)| {
-            let mut f = File::open(path).ok()?;
-            // Bytes are counted just before they are written.
-            let have = done.min(f.metadata().ok()?.len().checked_sub(base)?);
-            let off = have.checked_sub(OVERLAP)?;
-            f.seek(SeekFrom::Start(base + off)).ok()?;
-            let mut b = [0u8; OVERLAP as usize];
-            f.read_exact(&mut b).ok()?;
-            Some((start + off, b))
-        })
+        all.into_iter()
+            .filter_map(|mut s| {
+                // Bytes are counted just before they are written.
+                let there = std::fs::metadata(&s.path).ok()?.len();
+                s.len = s.len.min(there.checked_sub(s.base)?);
+                (s.len >= OVERLAP).then_some(s)
+            })
+            .collect()
     }
 
     /// First response of a new file: note what it is. `Ok(false)` if it is empty.
@@ -616,6 +743,7 @@ impl Job {
             core.table = t;
             core.rec.resumable = Some(resumable);
             core.rec.refreshed = false;
+            core.unproven = false;
             remember(&mut core, h);
         }
         self.shared.save().map_err(fatal)?;
@@ -674,11 +802,11 @@ impl Job {
             Err(e) => return fatal(disk_err(&e)),
         };
         if overlap > 0 {
-            let mut theirs = [0u8; OVERLAP as usize];
+            let mut theirs = vec![0u8; overlap as usize];
             if let Err(e) = body.read_exact(&mut theirs) {
                 return transient(http::body_error(e), false);
             }
-            let mut ours = [0u8; OVERLAP as usize];
+            let mut ours = vec![0u8; overlap as usize];
             let same = file
                 .seek(SeekFrom::Start(have - overlap))
                 .and_then(|_| file.read_exact(&mut ours));
@@ -716,7 +844,7 @@ impl Job {
         let limiters = [&self.env.global, &self.shared.limiter];
         let mut buf = vec![0u8; 64 * 1024];
         let mut synced_at = Instant::now();
-        let mut pause = Duration::from_secs(1);
+        let mut pause = SYNC_EVERY;
         loop {
             let Some(want) = acquire(&limiters, buf.len() as u64, &|| self.cancelled()) else {
                 return End::Cancelled;
@@ -771,9 +899,10 @@ impl Job {
                 return End::Done;
             }
             if synced_at.elapsed() >= pause {
+                let begun = Instant::now();
                 self.sync(file, seg, *written);
                 synced_at = Instant::now();
-                pause = (pause * 2).min(SYNC_EVERY);
+                pause = ((synced_at - begun) * SYNC_SHARE).clamp(SYNC_EVERY, SYNC_MOST);
             }
         }
     }
@@ -872,6 +1001,32 @@ mod tests {
             }
         ));
         assert!(matches!(judge(&asked(), &head(416, "")), Verdict::Bad(_)));
+    }
+
+    #[test]
+    fn places_to_compare() {
+        assert!(spread(&[]).is_empty());
+        assert_eq!(spread(&[100]), [(0, 0, 100)]);
+        // Everywhere, whatever the segments look like, and never more than that.
+        let many: Vec<u64> = (0..200).map(|n| 64 + n * 977 % 90_000).collect();
+        for lens in [vec![50 << 30], vec![70, 9 << 20, 5000, 64], many] {
+            let places = spread(&lens);
+            assert_eq!(places.len() as u64, PLACES);
+            let from = |i: usize| lens[..i].iter().sum::<u64>();
+            let mut at: Vec<_> = places
+                .iter()
+                .map(|(i, off, len)| {
+                    assert!(*len <= WIDE && off + len <= lens[*i]);
+                    (from(*i) + off, from(*i) + off + len)
+                })
+                .collect();
+            let total = from(lens.len());
+            assert_eq!(at[0].1, total, "the end comes first");
+            at.sort();
+            assert_eq!(at[0].0, 0);
+            let widest = at.windows(2).map(|w| w[1].0.saturating_sub(w[0].1)).max();
+            assert!(widest.unwrap() <= total / (PLACES - 1) + 1);
+        }
     }
 
     #[test]

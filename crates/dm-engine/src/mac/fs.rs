@@ -83,6 +83,32 @@ pub fn is_denied(_: &io::Error) -> bool {
     false
 }
 
+/// Names this start of the system, if what was written to `dir` cannot get lost while it lasts.
+/// That holds for the system's own drive; another one can be pulled out.
+pub fn boot_id(dir: &Path) -> Option<String> {
+    if !same_volume(dir, Path::new("/private/var/db")) {
+        return None;
+    }
+    let mut b = [0u8; 64];
+    let mut len = b.len();
+    // SAFETY: the name is NUL-terminated, and the buffer has the length we say.
+    check(unsafe {
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            b.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    })
+    .ok()?;
+    let id = std::ffi::CStr::from_bytes_until_nul(&b)
+        .ok()?
+        .to_str()
+        .ok()?;
+    (!id.is_empty()).then(|| id.to_string())
+}
+
 /// Device and file number.
 pub type FileId = (u32, u64);
 
@@ -209,6 +235,9 @@ mod tests {
         assert!(free_space(&tmp).unwrap() > 0);
         assert!(downloads_dir().unwrap().is_absolute());
         assert!(!same_volume(&tmp, Path::new("/dev")));
+        assert_eq!(boot_id(&tmp).unwrap().len(), 36);
+        assert_eq!(boot_id(&tmp), boot_id(&tmp));
+        assert_eq!(boot_id(Path::new("/dev")), None);
         let t = local_time();
         assert!(t.year >= 2026 && (1..=12).contains(&t.month) && t.minute < 1440);
     }

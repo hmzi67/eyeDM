@@ -77,16 +77,25 @@ fn stop_and_resume() {
 /// The file is another one now.
 #[test]
 fn changed_in_between() {
-    // Of another size, or only with another date.
-    for size in [3 * MB + 1, 3 * MB] {
+    // Of another size, only with another date, or only with other data.
+    for (size, no_mdtm) in [(3 * MB + 1, false), (3 * MB, false), (3 * MB, true)] {
         let (r, ftp) = start();
-        ftp.options(|o| o.throttle = Some(300_000));
+        ftp.options(|o| {
+            o.throttle = Some(300_000);
+            o.no_mdtm = no_mdtm;
+        });
         let id = get(&r, &ftp, "a.bin");
         r.until("data", || r.downloaded(id) > 200_000);
         r.stop(id);
         ftp.file("pub/a b.bin", size, 8);
         let from = r.mark();
         r.send(Command::Resume(vec![id]));
+        if no_mdtm {
+            // Seen in the data itself: all of it anew, and no mixture.
+            r.complete(from, id);
+            r.check("a.bin", 8, size);
+            continue;
+        }
         let (_, kind) = r.prompt(from, id);
         assert!(matches!(kind, PromptKind::RemoteChanged { .. }), "{kind:?}");
     }

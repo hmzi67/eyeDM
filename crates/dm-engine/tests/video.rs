@@ -1460,8 +1460,12 @@ fn crash_ends_everything() {
         c.wait().unwrap();
         kills += 1;
         // The system (on macOS the guard beside it) ends the tree. No help from us.
-        let t0 = Instant::now();
-        while !v.nothing_runs() {
+        // For a while, as one that was just being started may not hold its file yet.
+        let (t0, mut quiet) = (Instant::now(), Instant::now());
+        while quiet.elapsed() < Duration::from_millis(300) {
+            if !v.nothing_runs() {
+                quiet = Instant::now();
+            }
             assert!(t0.elapsed() < Duration::from_secs(3), "left running");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -1595,7 +1599,11 @@ fn plain_files_go_on_after_a_stop() {
     assert_eq!(v.calls().len(), 2);
     assert!(v.r.server.log().iter().all(|l| l.path.starts_with("/two/")));
     assert!(have > 2_000_000, "{have}");
-    let again = v.r.server.log().iter().any(|l| first_byte(l).0 == 0);
+    let again =
+        v.r.server
+            .log()
+            .iter()
+            .any(|l| matches!(first_byte(l), (0, b) if b >= 4096));
     assert!(!again, "from the beginning");
 }
 
