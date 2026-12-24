@@ -1,4 +1,7 @@
-<p align="center"><img src="extension/icons/icon-128.png" width="96" alt=""></p>
+<p align="center"><picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="extension/icons/icon-128.png">
+  <img src="docs/images/logo.webp" width="160" alt="">
+</picture></p>
 <h1 align="center">EyeDM</h1>
 <p align="center">A free download manager for Windows and macOS, written in Rust.</p>
 
