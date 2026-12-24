@@ -480,6 +480,7 @@ impl Inner {
             // A recording cannot go on either, but what there is of it is kept.
             "lossy": !i.live && !model::lost_by_stopping(std::iter::once(i)).is_empty(),
             "live": i.live,
+            "torrent": i.torrent,
             "recording": is_recording(i),
         });
         if let (Value::Object(v), Value::Object(more)) = (&mut v, more) {

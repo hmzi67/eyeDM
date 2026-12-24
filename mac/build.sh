@@ -32,7 +32,7 @@ else
     echo "Without tools/aria2c (scripts/build-aria2.sh) this copy cannot download torrents."
 fi
 sed "s/VERSION/$version/; s/MINIMUM/$MACOSX_DEPLOYMENT_TARGET/" mac/Info.plist >"$app.new/Contents/Info.plist"
-cp LICENSE mac/THIRD-PARTY-LICENSES.txt mac/brand/*.mov mac/brand/eye-*.png "$app.new/Contents/Resources/"
+cp LICENSE mac/THIRD-PARTY-LICENSES.txt scripts/aria2-licence.txt mac/brand/*.mov mac/brand/eye-*.png "$app.new/Contents/Resources/"
 cp -R extension "$app.new/Contents/Resources/extension"
 rm -f "$app.new/Contents/Resources/extension/README.md"
 

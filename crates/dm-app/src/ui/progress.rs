@@ -96,6 +96,7 @@ pub fn templates() -> Vec<(&'static str, Template)> {
 const LAST_ROW: i32 = 31;
 struct PartsPage {
     video: bool,
+    torrent: bool,
 }
 impl Dialog for PartsPage {
     fn template(&self) -> Template {
@@ -108,9 +109,9 @@ impl Dialog for PartsPage {
         lv::column(l, 0, "Part", cw / 8, false);
         lv::column(l, 1, "Received", cw / 4, false);
         lv::column(l, 2, "What it does now", cw - cw / 8 - cw / 4, false);
+        // The tools do not tell about their connections.
+        l.show(!self.video && !self.torrent);
         if self.video {
-            // The video tool does not tell about its connections.
-            l.show(false);
             w.set(LAST_ROW, "Quality");
         }
     }
@@ -265,6 +266,7 @@ impl Progress {
                 (Some(q), _) if i.live => q.clone(),
                 (Some(q), Some(false)) => format!("{q} (stopping loses the received data)"),
                 (Some(q), _) => q.clone(),
+                (None, _) if i.torrent => "Yes. Parts are also sent to others meanwhile.".into(),
                 (None, Some(true)) => "Yes".into(),
                 (None, Some(false)) => "No, stopping loses the received data".into(),
                 (None, None) => "Unknown".into(),
@@ -336,11 +338,13 @@ impl Dialog for Progress {
         ] {
             theme::tone(w, id, t);
         }
+        let video = self.video;
+        let torrent = app().download(self.id).is_some_and(|i| i.torrent);
         self.tabs.init(
             w,
             TABS,
             vec![
-                ("Details", Rc::new(PartsPage { video: self.video })),
+                ("Details", Rc::new(PartsPage { video, torrent })),
                 ("Speed limit", Rc::new(LimitPage(self.id))),
                 ("When finished", Rc::new(DonePage(self.id))),
             ],

@@ -16,6 +16,7 @@ pub mod scheduler;
 pub mod segment_bar;
 pub mod small;
 pub mod tool;
+pub mod torrent;
 pub mod tray;
 pub mod video;
 pub mod video_list;
@@ -50,6 +51,7 @@ mod tests {
             ("video", super::video::template()),
             ("video list", super::video_list::template()),
             ("page links", super::page_links::template()),
+            ("torrent", super::torrent::template()),
         ];
         v.extend(super::small::templates());
         v.extend(super::progress::templates());

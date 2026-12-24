@@ -192,6 +192,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 let u = clipboard::get_text(a.hidden)
                     .and_then(|t| urls::worth_offering(&t, &a.settings().categories));
                 match u {
+                    // Not opened yet: from then on others can see that it is looked for.
+                    Some(u) if urls::magnet(&u).is_some() => super::add_url::offer(u),
                     Some(u) if urls::video_page(&u).is_some() => {
                         super::video::open_url(&u, Show::Quiet)
                     }

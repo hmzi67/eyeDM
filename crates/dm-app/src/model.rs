@@ -62,12 +62,27 @@ pub enum Mood {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub name: String,
+    /// Its `icon_key`.
+    pub icon: String,
     pub detail: String,
     /// Short word at the right.
     pub badge: String,
     pub mood: Mood,
     /// Thousandths received, when there is a bar to show.
     pub part: Option<u32>,
+}
+/// What `shell::type_icon` needs after "x.": the ending of the name, or for a torrent that
+/// is a folder a backslash.
+pub fn icon_key(i: &DownloadInfo) -> String {
+    let e = crate::urls::extension(&i.file_name);
+    // A folder's name can have a point too, as in "Film (v1.2)" or "Film.2024".
+    let real = (1..=4).contains(&e.len()) && e.bytes().any(|b| b.is_ascii_lowercase());
+    let real = real && e.bytes().all(|b| b.is_ascii_alphanumeric());
+    if i.torrent && !real {
+        "\\".into()
+    } else {
+        e
+    }
 }
 /// `queue` names the queue it waits in.
 pub fn row(i: &DownloadInfo, r: &Rates, queue: Option<&str>) -> Row {
@@ -123,6 +138,7 @@ pub fn row(i: &DownloadInfo, r: &Rates, queue: Option<&str>) -> Row {
         _ => (format::status(i, done), Mood::Busy),
     };
     Row {
+        icon: icon_key(i),
         name: i.file_name.clone(),
         detail: d.join("  \u{00b7}  "),
         badge,
@@ -361,6 +377,21 @@ pub mod tests {
             .iter()
             .map(|i| i.0)
             .collect()
+    }
+    #[test]
+    fn a_torrent_that_is_a_folder_looks_like_one() {
+        let mut i = info(1, "x", None, Status::Complete);
+        for (name, torrent, want) in [
+            ("a.ZIP", false, "zip"),
+            ("a.b c", false, "b c"),
+            ("Film.mkv", true, "mkv"),
+            ("Film", true, "\\"),
+            ("Film.2024", true, "\\"),
+            ("Film (v1.2)", true, "\\"),
+        ] {
+            (i.file_name, i.torrent) = (name.into(), torrent);
+            assert_eq!(icon_key(&i), want, "{name}");
+        }
     }
     #[test]
     fn sorting() {

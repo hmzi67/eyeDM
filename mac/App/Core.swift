@@ -138,7 +138,7 @@ enum Core {
         var bytes: UInt64?
         var added: Int64?
         var complete, failed, working, canStop, canResume, canRefresh, scheduled, lossy: Bool?
-        var ok, auth, exists, update, login, cut, live, recording: Bool?
+        var ok, auth, exists, update, login, cut, live, recording, torrent: Bool?
         var entries: [Entry]?
         var links: [Link]?
         var parts: [Part]?

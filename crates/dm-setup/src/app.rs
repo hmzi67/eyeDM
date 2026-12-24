@@ -1,6 +1,6 @@
 //! Finding a running EyeDM of one installation and asking it to close.
 use crate::win::{self, same_place, wide, Process};
-use crate::{code, Fail, Log, Res, APP_EXE, YTDLP};
+use crate::{code, Fail, Log, Res, APP_EXE, ARIA2C, YTDLP};
 use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
@@ -47,11 +47,12 @@ fn replaced(exe: &Path, dir: &Path) -> bool {
 pub fn is_running(dir: &Path) -> bool {
     !running(dir).is_empty() || files_in_use(dir)
 }
-/// The app's file, or the video tool's: that one works for the app and ends with it. While it
+/// The app's file, or that of a tool: those work for the app and end with it. While yt-dlp
 /// updates itself, the running one is called `.old`.
 fn files_in_use(dir: &Path) -> bool {
     let tool = ["", ".old", ".new"].map(|e| format!("{YTDLP}{e}"));
-    win::in_use(&dir.join(APP_EXE)) || tool.iter().any(|t| win::in_use(&dir.join(t)))
+    let own = [APP_EXE, ARIA2C].iter().any(|f| win::in_use(&dir.join(f)));
+    own || tool.iter().any(|t| win::in_use(&dir.join(t)))
 }
 /// False while the program is still starting and has no window yet.
 pub fn ask(pid: u32) -> bool {

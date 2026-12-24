@@ -248,8 +248,17 @@ pub fn single(text: &str) -> Option<String> {
     let t = text.trim();
     (t.len() < 8192).then(|| parse(t)).flatten()
 }
-/// Clipboard monitoring offers only files of a type the user has set up, and videos.
+/// The magnet link, if the text is nothing but one.
+pub fn magnet(text: &str) -> Option<String> {
+    let t = text.trim();
+    let mut all = magnets(t);
+    all.pop().filter(|m| m == t && t.len() < 8192)
+}
+/// Clipboard monitoring offers only files of a type the user has set up, videos and torrents.
 pub fn worth_offering(text: &str, rules: &[CategoryRule]) -> Option<String> {
+    if let Some(m) = magnet(text) {
+        return Some(m);
+    }
     let u = single(text)?;
     let known = category_of(&guess_name(&u), rules) != Category::General;
     (known || video_page(&u).is_some() || is_video_list(&u)).then_some(u)
@@ -444,6 +453,10 @@ mod tests {
         let t = "See <a href=\"magnet:?xt=urn:btih:1&dn=a\"> or MAGNET:?xt=2\nmagnet:?xt=urn:btih:1&dn=a magnet";
         assert_eq!(magnets(t), ["magnet:?xt=urn:btih:1&dn=a", "MAGNET:?xt=2"]);
         assert!(extract(t).is_empty());
+        let one = "magnet:?xt=urn:btih:1&tr=https://t.test/a.zip";
+        assert_eq!(magnet(&format!(" {one}\n")).as_deref(), Some(one));
+        assert_eq!(worth_offering(one, &[]).as_deref(), Some(one));
+        assert_eq!(magnet(&format!("see {one}")), None);
     }
 
     #[test]

@@ -576,7 +576,7 @@ fn steps(
                 let l = "yt-dlp has updated itself; the newer one stays";
                 j.log.line(l);
             }
-            YTDLP => put_closed(j, close, dir, &staged, &at, &|| ())?,
+            YTDLP | ARIA2C => put_closed(j, close, dir, &staged, &at, &|| ())?,
             _ => j.put(Some(&staged), &at, *rel == HOST_EXE)?,
         }
         if *rel == UNINSTALL_EXE {

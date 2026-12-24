@@ -27,6 +27,7 @@ final class Row: Identifiable {
     private(set) var lossy = false
     /// A broadcast; stays true when it is over.
     private(set) var live = false
+    private(set) var torrent = false
     /// Stopping ends it and keeps it.
     private(set) var recording = false
 
@@ -50,6 +51,7 @@ final class Row: Identifiable {
         set(\.page, e.page ?? "")
         set(\.lossy, e.lossy ?? false)
         set(\.live, e.live ?? false)
+        set(\.torrent, e.torrent ?? false)
         set(\.recording, e.recording ?? false)
     }
 
