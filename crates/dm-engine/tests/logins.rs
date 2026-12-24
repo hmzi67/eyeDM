@@ -173,10 +173,7 @@ fn proxy_login_stopped_before_acceptance() {
     let port = proxy.port();
     drop(proxy);
     let from = answer(&r, p, creds("bob", "right"));
-    r.wait_status(from, id, |s| {
-        matches!(s, Status::WaitingRetry { .. } | Status::Failed(_))
-    });
-    r.stop(id);
+    r.wait_status(from, id, |s| matches!(s, Status::Failed(_)));
     let proxy = TestServer::on_port(port).unwrap();
     proxy.enable_proxy(Some(("bob".into(), "right".into())));
     let from = r.mark();
