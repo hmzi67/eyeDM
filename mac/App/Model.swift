@@ -18,10 +18,15 @@ final class Model {
     var problem: String?
     /// What covers the main window.
     var sheet: Sheet?
+    /// What the user looks for in the window for adding.
+    var adding = Adding.files
     /// A new link is being looked at, and why the last one was of no use.
     var renewing = false
     var renewNote = ""
     private(set) var shutsDown = false
+
+    /// Named as the engine's side does.
+    enum Adding: String, CaseIterable { case files, list, page }
 
     enum Sheet: Identifiable {
         case add, schedule, renew(Row)
@@ -75,12 +80,22 @@ final class Model {
             let v = VideoOffer(e)
             v.probe()
             asks.append(.video(v))
+        case "list":
+            asks.append(.list(ListOffer(e)))
+        case "page":
+            let p = PageOffer(e)
+            p.probe()
+            asks.append(.page(p))
         case "probed": file(e.token)?.answered(e)
         case "looked": video(e.token)?.answered(e)
+        case "listed": list(e.token)?.answered(e)
+        case "read":
+            for case .page(let p) in asks where p.id == e.token { p.answered(e) }
         case "added": decided(e.token)
         case "refused":
             file(e.token)?.refused(e)
             video(e.token)?.refused(e)
+            list(e.token)?.refused(e)
         case "prompt":
             asks.append(.prompt(Prompt(
                 id: e.prompt ?? 0, name: e.name ?? "", title: e.title ?? "", text: e.text ?? "",
@@ -117,6 +132,11 @@ final class Model {
         return nil
     }
 
+    private func list(_ token: UInt64?) -> ListOffer? {
+        for case .list(let l) in asks where l.id == token { return l }
+        return nil
+    }
+
     private func decided(_ token: UInt64?) {
         asks = asks.compactMap {
             switch $0 {
@@ -124,6 +144,8 @@ final class Model {
                 let rest = f.filter { $0.id != token }
                 return rest.isEmpty ? nil : .files(rest)
             case .video(let v): return v.id == token ? nil : $0
+            case .list(let l): return l.id == token ? nil : $0
+            case .page(let p): return p.id == token ? nil : $0
             case .prompt, .power: return $0
             }
         }
@@ -135,6 +157,8 @@ final class Model {
         switch a {
         case .files(let f): Core.run("dismiss", ["tokens": f.map(\.id)])
         case .video(let v): Core.run("dismiss", ["tokens": [v.id]])
+        case .list(let l): Core.run("dismiss", ["tokens": [l.id]])
+        case .page(let p): Core.run("dismiss", ["tokens": [p.id]])
         case .prompt(let p): p.answer(restart: false)
         case .power: return shutDownWhenDone(false)
         }
@@ -157,7 +181,7 @@ final class Model {
 
     func renew(_ r: Row, _ link: String) {
         renewing = Core.run("refresh", ["id": r.id, "url": link])
-        renewNote = renewing ? "" : "This is not an http or https address."
+        renewNote = renewing ? "" : "This is not an http, https or ftp address."
     }
 
     // MARK: Shutting down

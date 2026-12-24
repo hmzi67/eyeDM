@@ -25,6 +25,10 @@ final class Row: Identifiable {
     private(set) var page = ""
     /// What was received is lost when it is stopped.
     private(set) var lossy = false
+    /// A broadcast; stays true when it is over.
+    private(set) var live = false
+    /// Stopping ends it and keeps it.
+    private(set) var recording = false
 
     var file: URL { URL(filePath: dir).appending(path: name) }
 
@@ -45,6 +49,8 @@ final class Row: Identifiable {
         set(\.scheduled, e.scheduled ?? false)
         set(\.page, e.page ?? "")
         set(\.lossy, e.lossy ?? false)
+        set(\.live, e.live ?? false)
+        set(\.recording, e.recording ?? false)
     }
 
     func update(_ l: Core.Look) {
