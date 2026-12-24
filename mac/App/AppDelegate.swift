@@ -89,9 +89,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         settings?.makeKeyAndOrderFront(nil)
     }
 
-    @objc func addDownload() {
+    @objc func addDownload() { add(.files) }
+    @objc func addList() { add(.list) }
+    @objc func addPage() { add(.page) }
+
+    private func add(_ what: Model.Adding) {
         showMain()
-        if model.loaded { model.sheet = .add }
+        if model.loaded { (model.adding, model.sheet) = (what, .add) }
     }
 
     @objc func showSchedule() {
@@ -153,12 +157,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
         guard started else { return .terminateNow }
-        let lost = model.rows.filter(\.lossy)
-        if !lost.isEmpty {
+        let (lost, recordings) = (model.rows.filter(\.lossy), model.rows.filter(\.recording))
+        if !lost.isEmpty || !recordings.isEmpty {
+            func names(_ rows: [Row]) -> String { rows.prefix(8).map(\.name).joined(separator: "\n") }
             let a = NSAlert()
-            a.messageText = "Quit and lose what was received?"
-            a.informativeText = "The server cannot continue later:\n"
-                + lost.prefix(8).map(\.name).joined(separator: "\n")
+            a.messageText = !lost.isEmpty ? "Quit and lose what was received?"
+                : recordings.count == 1 ? "Quit and end the recording?" : "Quit and end the recordings?"
+            a.informativeText = [
+                lost.isEmpty ? nil : "The server cannot continue later:\n" + names(lost),
+                recordings.isEmpty ? nil : "What was recorded is kept. EyeDM finishes the file when it opens the next time, but does not go on recording:\n" + names(recordings),
+            ].compactMap(\.self).joined(separator: "\n\n")
             a.addButton(withTitle: "Quit")
             a.addButton(withTitle: "Cancel")
             NSApp.activate()

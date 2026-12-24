@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const MAX_WAITING: usize = 2000;
+/// The engine takes no more in one list.
+const MAX_VIDEOS: usize = 500;
 /// For handing what is undecided to the engine when the app is closed.
 const SAVE_LIMIT: Duration = Duration::from_secs(5);
 const MAIN_QUEUE: QueueId = QueueId(0);
@@ -26,8 +28,10 @@ enum Do {
     /// Addresses the user typed or dropped.
     Offer {
         text: String,
+        #[serde(default)]
+        kind: Kind,
     },
-    /// Ask the server about a file, or the page about its video.
+    /// Ask the server about a file, or the page about its video, videos or links.
     Probe {
         token: u64,
         login: Option<Login>,
@@ -43,6 +47,19 @@ enum Do {
         existing: Existing,
         /// Of the qualities of a video.
         choice: Option<usize>,
+    },
+    /// The picked videos of a list, by their places in it.
+    AddList {
+        token: u64,
+        picked: Vec<usize>,
+        quality: VideoQuality,
+        dir: PathBuf,
+        start: Start,
+    },
+    /// The picked links of a page become offers like any other.
+    TakeLinks {
+        token: u64,
+        picked: Vec<usize>,
     },
     Resume {
         ids: Vec<u64>,
@@ -128,6 +145,15 @@ impl Login {
         (c, self.remember)
     }
 }
+/// What the user looks for at an address.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Kind {
+    #[default]
+    Files,
+    List,
+    Page,
+}
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Start {
@@ -135,6 +161,16 @@ enum Start {
     Later,
     Queue,
     Schedule,
+}
+impl Start {
+    fn mode(self) -> StartMode {
+        match self {
+            Start::Now => StartMode::Now,
+            Start::Later => StartMode::Later,
+            Start::Queue => StartMode::Queue(MAIN_QUEUE),
+            Start::Schedule => StartMode::Queue(SCHEDULED),
+        }
+    }
 }
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -153,6 +189,14 @@ enum What {
     Video {
         page: VideoPage,
         info: Option<VideoInfo>,
+    },
+    List {
+        page: VideoPage,
+        info: Option<VideoList>,
+    },
+    Page {
+        request: RequestSpec,
+        info: Option<PageLinks>,
     },
 }
 struct Offer {
@@ -310,13 +354,25 @@ impl Inner {
         self.offers.insert(token, o);
         token
     }
-    /// Offers these files, all in one window, and videos each in one of their own, because every
-    /// video needs its own choice of quality.
+    /// Offers these files, all in one window, and videos and lists of them each in one of their own,
+    /// because every video needs its own choice of quality.
     fn offer_files(&mut self, items: Vec<Item>, browser: bool) {
         let mut files = vec![];
         let mut videos = HashSet::new();
         let single = items.len() == 1;
         for i in items {
+            if urls::is_video_list(&i.request.url) {
+                let url = urls::split_login(&i.request.url).0;
+                if videos.insert(url.clone()) {
+                    let page = VideoPage {
+                        url,
+                        user_agent: i.request.user_agent,
+                        ..Default::default()
+                    };
+                    self.offer_list(page, None, browser);
+                }
+                continue;
+            }
             if let Some(url) = urls::video_page(&i.request.url) {
                 if videos.insert(url.clone()) {
                     let page = VideoPage {
@@ -333,7 +389,7 @@ impl Inner {
             let wanted = wanted.map(|w| (w.id, matches(w, &hint)));
             let mut request = i.request;
             let (url, login) = urls::split_login(&request.url);
-            (request.url, request.credentials) = (url, login);
+            (request.url, request.credentials) = (url, login.or(request.credentials));
             if let Some((id, Match::Sure)) = wanted {
                 return self.renewed(id, request);
             }
@@ -372,6 +428,18 @@ impl Inner {
         self.out
             .push(json!({ "t": "video", "token": token, "url": url, "title": title }));
     }
+    /// With `info` nobody has to be asked what is in it.
+    fn offer_list(&mut self, page: VideoPage, info: Option<VideoList>, browser: bool) {
+        let url = page.url.clone();
+        let known = info.as_ref().map(show_list);
+        let token = self.offer(What::List { page, info }, browser);
+        self.out
+            .push(json!({ "t": "list", "token": token, "url": url, "ok": known.is_some() }));
+        if let Some(mut v) = known {
+            v["token"] = token.into();
+            self.out.push(v);
+        }
+    }
     fn row(&self, i: &DownloadInfo) -> Value {
         let mut v = self.look(i, &model::Rates::new());
         let more = json!({
@@ -389,7 +457,10 @@ impl Inner {
             "canRefresh": model::can_refresh(i),
             "page": i.referer,
             "scheduled": i.queue == Some(SCHEDULED),
-            "lossy": !model::lost_by_stopping(std::iter::once(i)).is_empty(),
+            // A recording cannot go on either, but what there is of it is kept.
+            "lossy": !i.live && !model::lost_by_stopping(std::iter::once(i)).is_empty(),
+            "live": i.live,
+            "recording": is_recording(i),
         });
         if let (Value::Object(v), Value::Object(more)) = (&mut v, more) {
             v.extend(more);
@@ -399,7 +470,10 @@ impl Inner {
     /// What changes while it runs.
     fn look(&self, i: &DownloadInfo, r: &model::Rates) -> Value {
         let q = self.queues.iter().find(|q| Some(q.id) == i.queue);
-        let r = model::row(i, r, q.map(|q| q.name.as_str()));
+        let mut r = model::row(i, r, q.map(|q| q.name.as_str()));
+        if i.live && i.status == Status::Stopped && r.badge.starts_with("Paused") {
+            r.badge = "Stopped".into();
+        }
         json!({ "id": i.id.0, "name": r.name, "detail": r.detail, "badge": r.badge,
             "part": r.part.map(|p| f64::from(p) / 1000.0) })
     }
@@ -476,27 +550,28 @@ impl Inner {
                 },
                 _ => return,
             },
-            Event::AddDone { req, result } => {
-                let Some(Asked::Add(token)) = self.asked.remove(&req) else {
-                    return;
-                };
-                match result {
-                    Ok(_) => {
-                        self.offers.remove(&token);
-                        json!({ "t": "added", "token": token })
-                    }
-                    Err(e) => {
-                        if let Some(o) = self.offers.get_mut(&token) {
-                            o.sent = false;
-                        }
-                        json!({ "t": "refused", "token": token, "note": say(&e),
-                            "exists": e == EngineError::FileExists })
-                    }
-                }
-            }
-            Event::VideoListProbed { .. }
-            | Event::VideoListAdded { .. }
-            | Event::PageRead { .. } => return,
+            Event::VideoListProbed { req, result } => match self.asked.remove(&req) {
+                Some(Asked::Probe(token)) => match self.listed(token, result) {
+                    Some(v) => v,
+                    None => return,
+                },
+                _ => return,
+            },
+            Event::PageRead { req, result } => match self.asked.remove(&req) {
+                Some(Asked::Probe(token)) => match self.read(token, result) {
+                    Some(v) => v,
+                    None => return,
+                },
+                _ => return,
+            },
+            Event::AddDone { req, result } => match self.added(req, result.err()) {
+                Some(v) => v,
+                None => return,
+            },
+            Event::VideoListAdded { req, result } => match self.added(req, result.err()) {
+                Some(v) => v,
+                None => return,
+            },
             Event::VideoToolUpdated { req, result } => {
                 self.asked.remove(&req);
                 json!({ "t": "tool", "note": match result {
@@ -527,6 +602,24 @@ impl Inner {
             }
         };
         self.out.push(v);
+    }
+    fn added(&mut self, req: RequestId, problem: Option<EngineError>) -> Option<Value> {
+        let Some(Asked::Add(token)) = self.asked.remove(&req) else {
+            return None;
+        };
+        Some(match problem {
+            None => {
+                self.offers.remove(&token);
+                json!({ "t": "added", "token": token })
+            }
+            Some(e) => {
+                if let Some(o) = self.offers.get_mut(&token) {
+                    o.sent = false;
+                }
+                json!({ "t": "refused", "token": token, "note": say(&e),
+                    "exists": e == EngineError::FileExists })
+            }
+        })
     }
     /// None: the user has decided meanwhile.
     fn probed(&mut self, token: u64, r: Result<ProbeInfo, EngineError>) -> Option<Value> {
@@ -590,12 +683,52 @@ impl Inner {
                     .collect();
                 let v = json!({ "t": "looked", "token": token, "ok": true, "title": i.title,
                     "length": i.duration_secs.map(format::duration), "choices": choices,
-                    "choice": i.default_choice, "dir": i.suggested_dir });
+                    "choice": i.default_choice, "dir": i.suggested_dir, "live": i.live });
                 *info = Some(i);
                 v
             }
             Err(e) => json!({ "t": "looked", "token": token, "ok": false, "note": say(&e),
-                "update": matches!(e, EngineError::Video(VideoError::Outdated | VideoError::Failed(_))) }),
+                "update": update_may_help(&e) }),
+        })
+    }
+    fn listed(&mut self, token: u64, r: Result<VideoList, EngineError>) -> Option<Value> {
+        let o = self.offers.get_mut(&token).filter(|o| !o.sent)?;
+        o.probe = None;
+        let What::List { info, .. } = &mut o.what else {
+            return None;
+        };
+        let mut v = match r {
+            Ok(l) => {
+                let v = show_list(&l);
+                *info = Some(l);
+                v
+            }
+            Err(e) => json!({ "t": "listed", "ok": false, "note": say(&e),
+                "update": update_may_help(&e) }),
+        };
+        v["token"] = token.into();
+        Some(v)
+    }
+    fn read(&mut self, token: u64, r: Result<PageLinks, EngineError>) -> Option<Value> {
+        let o = self.offers.get_mut(&token).filter(|o| !o.sent)?;
+        o.probe = None;
+        let What::Page { info, .. } = &mut o.what else {
+            return None;
+        };
+        Some(match r {
+            Ok(p) => {
+                let links = p.links.iter().map(|l| {
+                    json!({ "name": plain(&l.file_name), "text": plain(&l.text), "url": l.url,
+                        "category": format::category(l.category), "elsewhere": l.elsewhere })
+                });
+                let links: Vec<_> = links.collect();
+                let v = json!({ "t": "read", "token": token, "ok": true, "title": plain(&p.title),
+                    "cut": p.cut, "links": links });
+                *info = Some(p);
+                v
+            }
+            Err(e) => json!({ "t": "read", "token": token, "ok": false, "note": say(&e),
+                "auth": e == EngineError::AuthRequired }),
         })
     }
     fn prompt(&self, p: PromptId, id: DownloadId, kind: &PromptKind) -> Value {
@@ -643,6 +776,32 @@ impl Inner {
 fn say(e: &EngineError) -> String {
     format::sentence(&format::error(e))
 }
+fn update_may_help(e: &EngineError) -> bool {
+    use VideoError::*;
+    matches!(e, EngineError::Video(Outdated | Failed(_)))
+}
+/// Stopping it now ends it and keeps what there is. Before the first piece it is an ordinary stop.
+fn is_recording(i: &DownloadInfo) -> bool {
+    i.live && model::can_stop(&i.status) && (i.status == Status::Downloading || i.downloaded > 0)
+}
+/// Words of a page, without the signs that turn the direction of writing around.
+fn plain(s: &str) -> String {
+    let turns = |c: &char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{61c}');
+    s.chars().filter(|c| !turns(c)).collect()
+}
+/// Without its token.
+fn show_list(l: &VideoList) -> Value {
+    let one = |e: &VideoListEntry| json!({ "title": plain(&e.title), "length": e.duration_secs.map(format::duration) });
+    json!({ "t": "listed", "ok": true, "title": plain(&l.title), "cut": l.cut,
+        "dir": l.suggested_dir, "entries": l.entries.iter().map(one).collect::<Vec<_>>() })
+}
+/// What the user typed: one address, or a text with some.
+fn addresses(text: &str) -> Vec<String> {
+    match urls::parse_typed(text) {
+        Some(u) => vec![u],
+        None => urls::extract(text),
+    }
+}
 
 pub struct Core {
     engine: Arc<dyn EngineApi>,
@@ -669,9 +828,16 @@ fn chunks(d: &Details) -> Vec<[f64; 4]> {
 
 impl Core {
     pub fn start(data_dir: PathBuf, wake: Waker) -> Result<Arc<Core>, String> {
+        Core::start_with(data_dir, Default::default(), wake)
+    }
+    fn start_with(
+        data_dir: PathBuf,
+        video: dm_engine::VideoTools,
+        wake: Waker,
+    ) -> Result<Arc<Core>, String> {
         let cfg = dm_engine::EngineConfig {
             data_dir: data_dir.clone(),
-            video: Default::default(),
+            video,
         };
         let engine = dm_engine::start(cfg, wake.clone()).map_err(|e| say(&e))?;
         let mut s = engine.initial_state();
@@ -807,7 +973,7 @@ impl Core {
         };
         let ids = |v: Vec<u64>| v.into_iter().map(DownloadId).collect::<Vec<_>>();
         let c = match c {
-            Do::Offer { text } => return self.typed(&text),
+            Do::Offer { text, kind } => return self.typed(&text, kind),
             Do::Probe { token, login } => return self.probe(token, login),
             Do::Dismiss { tokens } => {
                 let mut n = self.lock();
@@ -826,6 +992,14 @@ impl Core {
                 existing,
                 choice,
             } => return self.add(token, name, dir, start, existing, choice),
+            Do::AddList {
+                token,
+                picked,
+                quality,
+                dir,
+                start,
+            } => return self.add_list(token, &picked, quality, dir, start),
+            Do::TakeLinks { token, picked } => return self.take_links(token, &picked),
             Do::Resume { ids: v } => Command::Resume(ids(v)),
             Do::Stop { ids: v } => Command::Stop(ids(v)),
             Do::Restart { ids: v } => Command::Redownload(ids(v)),
@@ -919,14 +1093,44 @@ impl Core {
         self.send(c);
         true
     }
-    /// False: there is no address in it.
-    fn typed(&self, text: &str) -> bool {
-        let found = match urls::parse_typed(text) {
-            Some(u) => vec![u],
-            None => urls::extract(text),
-        };
+    /// False: there is no address in it, or not the one of a page if that is wanted.
+    fn typed(&self, text: &str, kind: Kind) -> bool {
+        let found = addresses(text);
         if found.is_empty() {
             return false;
+        }
+        if !matches!(kind, Kind::Files) {
+            let web = |u: &&String| !u.starts_with("ftp:");
+            let Some(u) = found.first().filter(web).filter(|_| found.len() == 1) else {
+                return false;
+            };
+            let (url, credentials) = urls::split_login(u);
+            let mut n = self.lock();
+            if matches!(kind, Kind::List) {
+                let page = VideoPage {
+                    url,
+                    ..Default::default()
+                };
+                n.offer_list(page, None, false);
+            } else {
+                let request = RequestSpec {
+                    url: url.clone(),
+                    credentials,
+                    ..Default::default()
+                };
+                let token = n.offer(
+                    What::Page {
+                        request,
+                        info: None,
+                    },
+                    false,
+                );
+                n.out
+                    .push(json!({ "t": "page", "token": token, "url": url }));
+            }
+            drop(n);
+            (self.wake)();
+            return true;
         }
         let item = |url| Item {
             request: RequestSpec {
@@ -961,6 +1165,17 @@ impl Core {
                 req: r,
                 page: page.clone(),
             },
+            What::List { page, .. } => Command::ProbeVideoList {
+                req: r,
+                page: page.clone(),
+            },
+            What::Page { request, .. } => {
+                if let Some(l) = login {
+                    request.credentials = Some(l.split().0);
+                }
+                let request = request.clone();
+                Command::ReadPage { req: r, request }
+            }
         };
         n.asked.insert(r, Asked::Probe(token));
         if let Some(old) = old {
@@ -982,14 +1197,8 @@ impl Core {
         let mut n = self.lock();
         let category = n.category(&name);
         let req = RequestId(n.number());
-        let Some(o) = n.offers.get_mut(&token).filter(|o| !o.sent) else {
+        let Some(o) = n.offers.get(&token).filter(|o| !o.sent) else {
             return false;
-        };
-        let start_mode = match start {
-            Start::Now => StartMode::Now,
-            Start::Later => StartMode::Later,
-            Start::Queue => StartMode::Queue(MAIN_QUEUE),
-            Start::Schedule => StartMode::Queue(SCHEDULED),
         };
         let on_existing = match existing {
             Existing::Ask => OnExisting::Fail,
@@ -1005,7 +1214,7 @@ impl Core {
                     file_name: name,
                     category,
                     description: String::new(),
-                    start: start_mode,
+                    start: start.mode(),
                     on_existing,
                     max_connections: None,
                     speed_limit: None,
@@ -1027,23 +1236,137 @@ impl Core {
                         file_name: name,
                         category,
                         description: String::new(),
-                        start: start_mode,
+                        start: start.mode(),
                         on_existing,
                     },
                 }
             }
+            What::List { .. } | What::Page { .. } => return false,
         };
-        o.sent = true;
-        let old = o.probe.take();
+        self.hand_in(&mut n, token, req, c);
+        if matches!(start, Start::Queue) {
+            self.send(Command::StartQueue(MAIN_QUEUE));
+        }
+        true
+    }
+    /// What the user has decided about an offer goes to the engine.
+    fn hand_in(&self, n: &mut Inner, token: u64, req: RequestId, c: Command) {
+        let old = n.offers.get_mut(&token).and_then(|o| {
+            o.sent = true;
+            o.probe.take()
+        });
         n.asked.insert(req, Asked::Add(token));
         if let Some(old) = old {
             n.asked.remove(&old);
             self.send(Command::CancelProbe(old));
         }
         self.send(c);
-        if matches!(start, Start::Queue) {
-            self.send(Command::StartQueue(MAIN_QUEUE));
+    }
+    fn add_list(
+        &self,
+        token: u64,
+        picked: &[usize],
+        quality: VideoQuality,
+        dir: PathBuf,
+        start: Start,
+    ) -> bool {
+        let mut n = self.lock();
+        let what = n.offers.get(&token).filter(|o| !o.sent).map(|o| &o.what);
+        let Some(What::List { info: Some(l), .. }) = what else {
+            return false;
+        };
+        let entries = picked.iter().map(|i| l.entries.get(*i).cloned());
+        let Some(entries) = entries.collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        let list = AddVideoList {
+            entries,
+            quality,
+            dir,
+            category: match quality {
+                VideoQuality::SoundOnly => Category::Music,
+                _ => Category::Video,
+            },
+            start: start.mode(),
+        };
+        let req = RequestId(n.number());
+        self.hand_in(&mut n, token, req, Command::AddVideoList { req, list });
+        true
+    }
+    /// False: they are too many.
+    fn take_links(&self, token: u64, picked: &[usize]) -> bool {
+        let mut n = self.lock();
+        let Some(What::Page {
+            request,
+            info: Some(page),
+        }) = n.offers.get(&token).map(|o| &o.what)
+        else {
+            return false;
+        };
+        let links: Vec<&PageLink> = picked.iter().filter_map(|i| page.links.get(*i)).collect();
+        // The page itself makes room for one.
+        if links.is_empty() || n.offers.len() - 1 + links.len() > MAX_WAITING {
+            return false;
         }
+        // Asking about each by itself would start yt-dlp as many times, so they are one list.
+        let mut seen = HashSet::new();
+        let videos: Vec<_> = links
+            .iter()
+            .filter_map(|l| {
+                let url = urls::video_page(&l.url).filter(|u| seen.insert(u.clone()))?;
+                let title = match l.text.is_empty() {
+                    true => url.clone(),
+                    false => l.text.clone(),
+                };
+                Some(VideoListEntry {
+                    url,
+                    title,
+                    duration_secs: None,
+                })
+            })
+            .collect();
+        let many = videos.len() > 1;
+        let home = urls::origin(&request.url);
+        let item = |l: &&PageLink| Item {
+            request: RequestSpec {
+                url: l.url.clone(),
+                referer: Some(request.url.clone()),
+                // Never to another site.
+                credentials: request
+                    .credentials
+                    .clone()
+                    .filter(|_| urls::origin(&l.url) == home),
+                ..Default::default()
+            },
+            file_name: None,
+            mime: None,
+            size: None,
+        };
+        let files = links
+            .iter()
+            .filter(|l| !many || urls::video_page(&l.url).is_none());
+        let files = files.map(item).collect();
+        let (url, title) = (request.url.clone(), page.title.clone());
+        n.offers.remove(&token);
+        n.offer_files(files, false);
+        if many {
+            for part in videos.chunks(MAX_VIDEOS) {
+                let list = VideoList {
+                    title: title.clone(),
+                    entries: part.into(),
+                    cut: false,
+                    suggested_dir: n.dir_for(Category::Video),
+                };
+                let page = VideoPage {
+                    url: url.clone(),
+                    ..Default::default()
+                };
+                n.offer_list(page, Some(list), false);
+            }
+        }
+        n.out.push(json!({ "t": "added", "token": token }));
+        drop(n);
+        (self.wake)();
         true
     }
     fn options(&self, connections: u8, limit: Option<u64>, dir: &Path, at_once: u8) {

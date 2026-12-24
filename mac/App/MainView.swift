@@ -39,7 +39,7 @@ struct MainView: View {
             .toolbar { tools }
             .sheet(item: $model.sheet) { s in
                 switch s {
-                case .add: AddView()
+                case .add: AddView(model: model)
                 case .schedule:
                     if let o = model.options {
                         ScheduleView(schedule: o.schedule, atOnce: o.scheduleAtOnce, runs: o.scheduleRuns)
@@ -63,9 +63,11 @@ struct MainView: View {
                     Button("Delete File Too", role: .destructive) { remove(rows, files: true) }
                 }
             } message: { rows in
-                Text(rows.contains(where: \.complete)
+                Text((rows.contains(where: \.recording)
+                    ? "A running recording ends and is deleted. To keep it, finish it first. " : "")
+                    + (rows.contains(where: \.complete)
                     ? "Files that are deleted do not go to the Trash. Unfinished parts are always deleted."
-                    : "The part already received is deleted.")
+                    : "The part already received is deleted."))
             }
             .alert("That did not work", isPresented: $model.problem.isPresent, presenting: model.problem) { _ in
             } message: { Text($0) }
@@ -113,9 +115,11 @@ struct MainView: View {
             Button("Resume", systemImage: "play.fill") { resume(rows) }
                 .disabled(!rows.contains(where: \.canResume))
                 .help("Resume")
-            Button("Stop", systemImage: "pause.fill") { askToStop(rows) }
+            Button(stopTitle(rows), systemImage: rows.contains { $0.live && $0.canStop } ? "stop.fill" : "pause.fill") {
+                askToStop(rows)
+            }
                 .disabled(!rows.contains(where: \.canStop))
-                .help("Stop")
+                .help(stopTitle(rows))
             Button("Remove", systemImage: "trash") { removing = rows }
                 .disabled(rows.isEmpty)
                 .help("Remove")
@@ -143,7 +147,7 @@ struct MainView: View {
                 Divider()
             }
             Button("Resume") { resume(rows) }.disabled(!rows.contains(where: \.canResume))
-            Button("Stop") { askToStop(rows) }.disabled(!rows.contains(where: \.canStop))
+            Button(stopTitle(rows)) { askToStop(rows) }.disabled(!rows.contains(where: \.canStop))
             Button("Download Again from the Beginning") {
                 Core.run("restart", ["ids": rows.filter { $0.failed || $0.canResume }.map(\.id)])
             }
@@ -188,6 +192,14 @@ struct MainView: View {
         Core.run("enqueue", ["ids": rows.filter(\.canResume).map(\.id), "on": true])
         // Without one they would wait forever.
         if model.options?.schedule.enabled != true { model.sheet = .schedule }
+    }
+
+    /// For a recording it is the end, and no pause.
+    private func stopTitle(_ rows: [Row]) -> String {
+        let recordings = rows.count(where: \.recording)
+        if recordings == 0 { return "Stop" }
+        if rows.contains(where: { $0.canStop && !$0.recording }) { return "Stop, and Finish Recordings" }
+        return recordings == 1 ? "Finish Recording" : "Finish Recordings"
     }
 
     private func askToStop(_ rows: [Row]) {

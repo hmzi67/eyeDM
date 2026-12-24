@@ -200,9 +200,9 @@ test('no file uses risky calls', () => {
 test('YouTube addresses', () => {
   const want = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
   for (const a of ['https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PL1&index=3&t=9s#x', 'https://m.youtube.com/watch?app=desktop&v=aqz-KE-bpKQ',
-    'https://www.youtube.com/shorts/aqz-KE-bpKQ?feature=share', 'https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ?autoplay=1', 'https://youtu.be/aqz-KE-bpKQ?si=1']) assert.equal(R.youTubeVideo(a), want, a);
+    'https://www.youtube.com/shorts/aqz-KE-bpKQ?feature=share', 'https://www.youtube.com/live/aqz-KE-bpKQ?si=1', 'https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ?autoplay=1', 'https://youtu.be/aqz-KE-bpKQ?si=1']) assert.equal(R.youTubeVideo(a), want, a);
   for (const a of ['https://www.youtube.com/', 'https://www.youtube.com/watch', 'https://www.youtube.com/watch?v=short', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ%0a--exec',
-    'https://www.youtube.com/embed/videoseries?list=PL1', 'https://www.youtube.com/embed/live_stream?channel=x', 'https://www.youtube.com/live/aqz-KE-bpKQ', 'https://www.youtube.com/@x/aqz-KE-bpKQ',
+    'https://www.youtube.com/embed/videoseries?list=PL1', 'https://www.youtube.com/embed/live_stream?channel=x', 'https://www.youtube.com/@x/aqz-KE-bpKQ',
     'https://notyoutube.com/watch?v=aqz-KE-bpKQ', 'https://youtube.com.evil.test/watch?v=aqz-KE-bpKQ', 'javascript:youtube.com/watch?v=aqz-KE-bpKQ', '', null]) assert.equal(R.youTubeVideo(a), null, String(a));
 });
 test('protected services', () => {

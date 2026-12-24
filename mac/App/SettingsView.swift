@@ -236,9 +236,9 @@ private struct ProxyForm: View {
                     Button("Save", action: save)
                 }
             } footer: {
-                if login, !known.isEmpty {
-                    Text("A password is saved. Leave the box empty to keep it.").footnote()
-                }
+                Text("Downloads from ftp addresses do not use the proxy."
+                    + (login && !known.isEmpty ? " A password is saved. Leave the box empty to keep it." : ""))
+                    .footnote()
             }
         }
     }

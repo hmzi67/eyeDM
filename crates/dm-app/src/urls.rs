@@ -186,11 +186,19 @@ pub fn extract(text: &str) -> Vec<String> {
     }
     out
 }
-/// The page of a YouTube video, as docs/VIDEO.md writes it, for any address of one. There the
-/// page itself is never what the user wants to save.
+/// The page of a YouTube video, as docs/VIDEO.md writes it, for any address of one, and the address
+/// of a stream's playlist (HLS, DASH) as it is. What is there is never what the user wants to save.
 pub fn video_page(url: &str) -> Option<String> {
     let u = Url::parse(url).ok()?;
-    if !matches!(u.scheme(), "http" | "https") || u.port().is_some() {
+    if !matches!(u.scheme(), "http" | "https") {
+        return None;
+    }
+    let stream = u.path().to_ascii_lowercase();
+    // yt-dlp is not given logins, so one with a login stays a file.
+    if (stream.ends_with(".m3u8") || stream.ends_with(".mpd")) && u.username().is_empty() {
+        return Some(split_login(url).0);
+    }
+    if u.port().is_some() {
         return None;
     }
     let h = u.host_str()?;
@@ -202,13 +210,13 @@ pub fn video_page(url: &str) -> Option<String> {
         }
         (
             "youtube.com" | "www.youtube.com" | "m.youtube.com" | "www.youtube-nocookie.com",
-            ["shorts" | "embed", id],
+            ["shorts" | "embed" | "live", id],
         ) => id.to_string(),
         _ => return None,
     };
     let ok = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
-    // An embedded playlist has this word in the place of the video.
-    (id.len() == 11 && id.bytes().all(ok) && id != "videoseries")
+    // Embedded playlists and channels have these words in the place of the video.
+    (id.len() == 11 && id.bytes().all(ok) && id != "videoseries" && id != "live_stream")
         .then(|| format!("https://www.youtube.com/watch?v={id}"))
 }
 /// Is this the address of a YouTube playlist, and not of one video in it?
@@ -428,12 +436,17 @@ mod tests {
             "https://m.youtube.com/watch/?v=aqz-KE-bpKQ",
             "https://youtu.be/aqz-KE-bpKQ?si=abc",
             "https://www.youtube.com/shorts/aqz-KE-bpKQ",
+            "https://www.youtube.com/live/aqz-KE-bpKQ?si=abc",
             "https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ?rel=0",
         ] {
             let want = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
             assert_eq!(video_page(s).as_deref(), Some(want), "{s}");
         }
+        let stream = "http://a.test:81/Live/x.M3U8?token=1";
+        assert_eq!(video_page(stream).as_deref(), Some(stream));
         for s in [
+            "https://me:pw@a.test/x.m3u8",
+            "https://a.test/m3u8",
             "https://www.youtube.com/",
             "https://www.youtube.com/watch",
             "https://www.youtube.com/watch?v=short",
@@ -441,6 +454,7 @@ mod tests {
             "https://www.youtube.com/playlist?list=PL1",
             "https://www.youtube.com/@channel/videos",
             "https://www.youtube.com/embed/videoseries?list=PL1",
+            "https://www.youtube.com/embed/live_stream?channel=UC1",
             "https://youtube.com.evil.test/watch?v=aqz-KE-bpKQ",
             "https://notyoutube.com/watch?v=aqz-KE-bpKQ",
             "ftp://youtu.be/aqz-KE-bpKQ",

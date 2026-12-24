@@ -110,6 +110,19 @@ enum Core {
         var size: String?
     }
 
+    /// A video of a list.
+    struct Entry: Decodable, Sendable {
+        var title: String
+        var length: String?
+    }
+
+    /// A link of a page.
+    struct Link: Decodable, Sendable {
+        var name, text, url, category: String
+        /// Leads to another site.
+        var elsewhere: Bool
+    }
+
     /// `t` says which one; the rest is there when it belongs to that.
     struct Event: Decodable, Sendable {
         var t: String
@@ -119,7 +132,9 @@ enum Core {
         var bytes: UInt64?
         var added: Int64?
         var complete, failed, working, canStop, canResume, canRefresh, scheduled, lossy: Bool?
-        var ok, auth, exists, update, login: Bool?
+        var ok, auth, exists, update, login, cut, live, recording: Bool?
+        var entries: [Entry]?
+        var links: [Link]?
         var files: [File]?
         var choices: [Choice]?
         var choice: Int?

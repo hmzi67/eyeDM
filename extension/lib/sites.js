@@ -23,7 +23,7 @@ globalThis.eyedmSites = (() => {
     const [, first, second] = u.pathname.split('/');
     const id = under(u.hostname, 'youtu.be') ? first
       : first === 'watch' ? u.searchParams.get('v')
-        : first === 'shorts' || first === 'embed' ? second : null;
+        : ['shorts', 'embed', 'live'].includes(first) ? second : null;
     // Two words that stand where an ID would and are just as long.
     if (!/^[\w-]{11}$/.test(id ?? '') || id === 'videoseries' || id === 'live_stream') return null;
     return `https://www.youtube.com/watch?v=${id}`;
