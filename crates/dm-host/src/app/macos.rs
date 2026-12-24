@@ -20,6 +20,7 @@ pub fn send(mut s: UnixStream, bytes: &[u8], limit: Duration) -> Option<isize> {
     let end = Instant::now() + limit;
     let left = || Some(end.saturating_duration_since(Instant::now())).filter(|d| !d.is_zero());
     let all = [&(bytes.len() as u32).to_le_bytes(), bytes].concat();
+    s.set_read_timeout(Some(limit)).ok()?;
     let mut rest = &all[..];
     while !rest.is_empty() {
         s.set_write_timeout(Some(left()?)).ok()?;
@@ -32,7 +33,8 @@ pub fn send(mut s: UnixStream, bytes: &[u8], limit: Duration) -> Option<isize> {
     }
     let mut answer = [0];
     loop {
-        s.set_read_timeout(Some(left()?)).ok()?;
+        // Refused by macOS once the program has answered and closed; then nothing has to wait.
+        let _ = s.set_read_timeout(Some(left()?));
         match s.read(&mut answer) {
             Ok(1) => return Some(answer[0].into()),
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
@@ -125,6 +127,15 @@ mod tests {
         });
         for (_, r) in want {
             assert_eq!(forward_to(place(&dir), &big), r);
+        }
+    }
+    /// macOS refuses to set a timeout once the other side has closed, even if its answer waits.
+    #[test]
+    fn a_quick_answer_counts() {
+        let dir = dir("quick");
+        listen(&dir, |_, _| Some(TAKEN as u8));
+        for i in 0..3000 {
+            assert_eq!(forward_to(place(&dir), b"{}"), Ok(()), "{i}");
         }
     }
     #[test]
