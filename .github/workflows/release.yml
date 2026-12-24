@@ -4,7 +4,7 @@
 name: Release
 on:
   push:
-    branches: [main, dev, release-workflow]
+    branches: [main, dev]
     # Nothing in the apps changes with these.
     paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
