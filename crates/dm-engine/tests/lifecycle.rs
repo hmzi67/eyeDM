@@ -397,7 +397,7 @@ fn bad_input_is_refused() {
     };
     assert!(t(&|_| {}).is_ok());
     assert_eq!(
-        t(&|a| a.request.url = "ftp://h/x".into()),
+        t(&|a| a.request.url = "ftps://h/x".into()),
         Err(EngineError::UnsupportedScheme)
     );
     assert_eq!(

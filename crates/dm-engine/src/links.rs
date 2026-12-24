@@ -5,6 +5,8 @@ use crate::{filename, settings};
 use dm_api::{Credentials, EngineError, PageLink, PageLinks, Settings};
 use std::collections::HashSet;
 use std::io::Read;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use url::Url;
 
 const MAX_PAGE: u64 = 8 << 20;
@@ -18,7 +20,11 @@ pub fn read(
     referer: Option<&str>,
     own: Option<&Credentials>,
     browser: &Browser,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<PageLinks, EngineError> {
+    if url.scheme() == "ftp" {
+        return Err(EngineError::UnsupportedScheme);
+    }
     let r = http::send(
         agent,
         &Request {
@@ -29,6 +35,8 @@ pub fn read(
             if_range: None,
             own,
             saved: &|u: &Url| env.saved(u),
+            logins: &env.logins,
+            cancel,
         },
     )
     .map_err(|e| match e {

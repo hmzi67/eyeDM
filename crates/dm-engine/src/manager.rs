@@ -45,6 +45,7 @@ type Look<T> = fn(
     Option<&str>,
     Option<&Credentials>,
     &http::Browser,
+    &Arc<AtomicBool>,
 ) -> Result<T, EngineError>;
 
 /// What the interface can read without asking the manager thread.
@@ -1312,12 +1313,12 @@ impl Manager {
         let agent = http::make_agent(proxy.as_ref(), self.env.read_timeout(), cancel.clone())?;
         self.counter += 1;
         let no = self.counter;
-        let (env, tx) = (self.env.clone(), self.tx.clone());
+        let (env, tx, stop) = (self.env.clone(), self.tx.clone(), cancel.clone());
         std::thread::Builder::new()
             .name("probe".into())
             .spawn(move || {
                 let (referer, own) = (c.referer.as_deref(), c.credentials.as_ref());
-                let go = || f(&env, &agent, &c.url, referer, own, &browser);
+                let go = || f(&env, &agent, &c.url, referer, own, &browser, &stop);
                 let r = catch_unwind(AssertUnwindSafe(go))
                     .unwrap_or_else(|_| Err(EngineError::Io("internal error".into())));
                 let _ = tx.send(done(req, no, r));
@@ -1471,7 +1472,7 @@ impl Manager {
         let name = filename::with_ext(&name, &format!(".{}", choice.ext));
         let mut rec = self.new_record(&a.dir, name, a.on_existing, a.start)?;
         // The whole address only in the sealed part.
-        let mut url = http::parse_url(&page.url)?.0;
+        let mut url = http::web_url(&page.url)?.0;
         url.set_path("");
         url.set_query(None);
         rec.url = url.to_string();
@@ -1770,7 +1771,7 @@ fn describe(
 fn check_page(p: VideoPage) -> Result<VideoPage, EngineError> {
     let bad = |what: &str| EngineError::InvalidInput(what.into());
     // Logins do not go to yt-dlp.
-    let plain = |s: &str| http::parse_url(s).map(|(u, _)| u.to_string());
+    let plain = |s: &str| http::web_url(s).map(|(u, _)| u.to_string());
     if p.streams.len() > MAX_STREAMS {
         return Err(bad("streams"));
     }
@@ -1815,7 +1816,7 @@ fn check_request(r: &RequestSpec) -> Result<Checked, EngineError> {
     let referer = match r.referer.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(s) => {
-            let (u, _) = http::parse_url(s).map_err(|_| bad("referer"))?;
+            let (u, _) = http::web_url(s).map_err(|_| bad("referer"))?;
             Some(u.to_string())
         }
     };
@@ -1824,7 +1825,7 @@ fn check_request(r: &RequestSpec) -> Result<Checked, EngineError> {
     }
     let mut cookies = r.cookies.clone();
     for c in &cookies {
-        if http::parse_url(&c.url).is_err() || !header_ok(&c.header.0, MAX_COOKIE_HEADER) {
+        if http::web_url(&c.url).is_err() || !header_ok(&c.header.0, MAX_COOKIE_HEADER) {
             return Err(bad("cookies"));
         }
     }

@@ -128,7 +128,7 @@ pub fn judge(a: &Asked, h: &Head) -> Verdict {
         return Verdict::Bad("multipart range");
     }
     match h.status {
-        401 if h.basic.is_some() => return Verdict::Auth(h.basic.clone().flatten()),
+        401 if h.challenge.is_some() => return Verdict::Auth(h.challenge.clone().flatten()),
         200 | 203 | 206 | 416 => {}
         _ => return Verdict::Status,
     }
@@ -365,7 +365,12 @@ impl Job {
                 etag: r.etag.clone(),
                 last_modified: r.last_modified.clone(),
             };
-            let url = match http::parse_url(core.address.as_deref().unwrap_or(&r.url)) {
+            let url = match &core.address {
+                // Of a video.
+                Some(a) => http::web_url(a),
+                None => http::parse_url(&r.url),
+            };
+            let url = match url {
                 Ok((u, _)) => u,
                 Err(e) => return fatal(e),
             };
@@ -478,6 +483,8 @@ impl Job {
                 if_range,
                 own: link.own,
                 saved: link.saved,
+                logins: &self.env.logins,
+                cancel: &self.cancel,
             },
         );
         if self.cancelled() {
@@ -485,8 +492,12 @@ impl Job {
         }
         if let Ok(r) = &r {
             let mut core = lock(&self.shared.core);
-            // Every site is reached through a tunnel, which the proxy opens with a 2xx.
-            if let Some((p, c)) = link.proxy.and_then(|p| Some((p, p.credentials.as_ref()?))) {
+            // For https the proxy has opened a tunnel. Otherwise the answer may be the proxy's own,
+            // and only some of them mean that it has let us through.
+            let s = r.head.status;
+            let through = r.url.scheme() == "https" || s < 400 || matches!(s, 401 | 404);
+            let used = link.proxy.filter(|_| through);
+            if let Some((p, c)) = used.and_then(|p| Some((p, p.credentials.as_ref()?))) {
                 core.accept(&proxy_key(p), c);
             }
             if (200..300).contains(&r.head.status) {
@@ -910,7 +921,7 @@ mod tests {
         }
         let mut h = head(401, "");
         assert_eq!(judge(&a, &h), Verdict::Status);
-        h.basic = Some(Some("r".into()));
+        h.challenge = Some(Some("r".into()));
         assert_eq!(judge(&a, &h), Verdict::Auth(Some("r".into())));
     }
 }

@@ -274,14 +274,14 @@ impl Config {
         };
         // Also turns international names into plain ones and removes the fragment, in which
         // yt-dlp passes notes to itself.
-        let url = crate::http::parse_url(url)?.0;
+        let url = crate::http::web_url(url)?.0;
         let mut c = Config::default();
         c.network(env)?;
         if let Some(ua) = page.user_agent.as_deref().filter(|u| u.is_ascii()) {
             c.word(&format!("--user-agent={ua}"))?;
         }
         if source > 0 {
-            let from = crate::http::parse_url(&page.url)?.0;
+            let from = crate::http::web_url(&page.url)?.0;
             c.word(&format!("--referer={from}"))?;
         }
         // Not an option, whatever it says: it begins with "http".

@@ -151,12 +151,13 @@ pub fn check_host(h: &str) -> Result<String, EngineError> {
 }
 
 /// Turns "host" (the default ports) or "host:port" into the keys a login is stored under:
-/// one for http and one for https, as the user did not say which. With "http://" or
-/// "https://" in front, only that one.
+/// one for each scheme, as the user did not say which. With "http://", "https://" or
+/// "ftp://" in front, only that one.
 pub fn site_keys(h: &str) -> Result<Vec<String>, EngineError> {
     let h = h.trim();
-    for (i, scheme) in ["http://", "https://"].into_iter().enumerate() {
-        if let Some(rest) = h.strip_prefix(scheme) {
+    const SCHEMES: [&str; 3] = ["http", "https", "ftp"];
+    for (i, scheme) in SCHEMES.into_iter().enumerate() {
+        if let Some(rest) = h.strip_prefix(scheme).and_then(|r| r.strip_prefix("://")) {
             if rest.contains('/') {
                 return bad("host");
             }
@@ -173,21 +174,21 @@ pub fn site_keys(h: &str) -> Result<Vec<String>, EngineError> {
         return bad("host");
     }
     let parse = |scheme: &str| {
-        crate::http::parse_url(&format!("{scheme}://{text}/"))
+        crate::http::parse_url(&format!("{scheme}://{text}/x"))
             .map(|(u, _)| u)
             .or_else(|_| bad("host"))
     };
-    let (mut plain, mut secure) = (parse("http")?, parse("https")?);
+    let mut all = SCHEMES
+        .map(parse)
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
     // Each hides its own default port, so an explicit one shows in at least one of them.
-    if let Some(p) = plain.port().or(secure.port()) {
-        if plain.set_port(Some(p)).is_err() || secure.set_port(Some(p)).is_err() {
+    if let Some(p) = all.iter().find_map(|u| u.port()) {
+        if all.iter_mut().any(|u| u.set_port(Some(p)).is_err()) {
             return bad("host");
         }
     }
-    Ok(vec![
-        crate::state::site_key(&plain),
-        crate::state::site_key(&secure),
-    ])
+    Ok(all.iter().map(crate::state::site_key).collect())
 }
 
 pub fn check_credentials(c: &Credentials) -> Result<(), EngineError> {
@@ -316,20 +317,34 @@ mod tests {
         assert_eq!(k("https://a.test"), ["site:https://a.test:443"]);
         assert_eq!(k("http://a.test"), ["site:http://a.test:80"]);
         assert_eq!(k("https://a.test:8443"), ["site:https://a.test:8443"]);
+        assert_eq!(k("ftp://a.test"), ["site:ftp://a.test:21"]);
+        assert_eq!(k("a.test:21")[2], "site:ftp://a.test:21");
         assert!(site_keys("https://").is_err());
         assert!(site_keys("https://http://a.test").is_err());
         assert_eq!(
             k("Ex.org"),
-            ["site:http://ex.org:80", "site:https://ex.org:443"]
+            [
+                "site:http://ex.org:80",
+                "site:https://ex.org:443",
+                "site:ftp://ex.org:21"
+            ]
         );
         assert_eq!(
             k("ex.org:80"),
-            ["site:http://ex.org:80", "site:https://ex.org:80"]
+            [
+                "site:http://ex.org:80",
+                "site:https://ex.org:80",
+                "site:ftp://ex.org:80"
+            ]
         );
         assert_eq!(k("ex.org:443")[1], "site:https://ex.org:443");
         assert_eq!(
             k("ex.org:81"),
-            ["site:http://ex.org:81", "site:https://ex.org:81"]
+            [
+                "site:http://ex.org:81",
+                "site:https://ex.org:81",
+                "site:ftp://ex.org:81"
+            ]
         );
         // The same key a URL gives, also for IPv6, with and without brackets.
         for (host, url) in [

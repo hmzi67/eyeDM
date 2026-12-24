@@ -376,7 +376,7 @@ fn direct(f: &Format) -> Option<Direct> {
     let plain = matches!(text(&f.protocol), "http" | "https")
         && matches!(f.has_drm, Value::Null | Value::Bool(false))
         && (f.cookies.is_null() || f.cookies.as_str() == Some(""));
-    let (url, login) = crate::http::parse_url(f.url.as_str().filter(|_| plain)?).ok()?;
+    let (url, login) = crate::http::web_url(f.url.as_str().filter(|_| plain)?).ok()?;
     let mut d = Direct {
         url: url.into(),
         ext: f.ext.as_str().filter(|e| known_ext(e))?.into(),

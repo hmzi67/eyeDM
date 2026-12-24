@@ -2,7 +2,7 @@
 mod common;
 use common::*;
 use dm_api::*;
-use dm_testserver::{Length, Resource, TestServer};
+use dm_testserver::{Ask, Length, Resource, TestServer};
 use std::time::{Duration, Instant};
 
 const MB: u64 = 1 << 20;
@@ -461,8 +461,11 @@ fn redirects() {
     let id = r.add(a);
     r.complete(0, id);
     r.check("a.bin", 15, 100_000);
-    // The first site gets the credentials, the other one never does.
-    assert!(r.server.log().iter().all(|l| l.authorization.is_some()));
+    // The first site gets the credentials, the other one never does. Only the very first request
+    // goes without, to see what the site wants.
+    let log = r.server.log();
+    assert!(log[1..].iter().all(|l| l.authorization.is_some()));
+    assert_eq!((&*log[0].path, &log[0].authorization), ("/1", &None));
     assert!(other.log().iter().all(|l| l.authorization.is_none()));
     assert_eq!(other.log()[0].referer.as_deref(), Some("http://127.0.0.1/"));
     let p = r.probe(spec).unwrap();
@@ -557,8 +560,8 @@ fn authentication() {
         answer: Answer::Cancel,
     });
     assert_eq!(r.failed(from, id), EngineError::AuthRequired);
-    // Digest is not supported: no endless questions.
-    f.digest_only = true;
+    // Not supported: no endless questions.
+    f.ask = Ask::Other("Negotiate");
     r.server.set("/d", f);
     let id = r.add(r.item("/d", "e.bin"));
     assert_eq!(r.failed(0, id), EngineError::AuthRequired);

@@ -62,3 +62,9 @@ fn pages_without_an_answer() {
         Err(EngineError::UnsupportedScheme)
     );
 }
+
+#[test]
+fn only_pages_of_the_web() {
+    let e = read(&Rig::new(), "ftp://127.0.0.1:1/x".into()).unwrap_err();
+    assert_eq!(e, EngineError::UnsupportedScheme);
+}
