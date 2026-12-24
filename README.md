@@ -42,11 +42,12 @@ and picks up where it stopped after an interruption. It is a small native progra
 |---|:---:|:---:|
 | Parts, resume, queue, speed limit | ✅ | ✅ |
 | Browser add-on and videos | ✅ | ✅ |
-| Schedule | – | ✅ |
-| *Get a new link* for an expired address | – | ✅ |
-| Shut down when finished | – | ✅ |
-| Proxy and per-site limits | – | ✅ |
-| Themes and your own categories | – | ✅ |
+| Schedule | ✅ | ✅ |
+| *Get a new link* for an expired address | ✅ | ✅ |
+| Shut down when finished | ✅ | ✅ |
+| Proxy and per-site limits | ✅ | ✅ |
+| Your own file types and folder for each category | ✅ | ✅ |
+| Light and dark theme | ✅ | – |
 
 The pictures show the Mac app. The Windows app looks different and is still called **Tidepull**, the
 project's earlier name; so are some folders on a Mac.
@@ -107,7 +108,10 @@ higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](
 - **From the browser:** click a download as usual. EyeDM asks for the name and folder, then starts.
 - **By hand:** choose **Add Download** (<kbd>⌘</kbd><kbd>N</kbd> on a Mac) and paste one address, or a text with several.
 - **Videos:** use the button that the add-on shows on a player, then pick a quality.
-- **Settings** (<kbd>⌘</kbd><kbd>,</kbd> on a Mac): folder, connections for each file, downloads at once and the speed limit.
+- **Settings** (<kbd>⌘</kbd><kbd>,</kbd> on a Mac): folder, connections for each file, downloads at once, the speed limit,
+  file types for each category, limits for single sites and the proxy.
+- **Schedule and shutting down** (on a Mac): the clock in the toolbar. EyeDM must be open and the Mac awake when the
+  schedule begins.
 
 <p align="center"><img src="docs/images/add.png" width="480" alt="The question before a download: its name, size and folder"></p>
 

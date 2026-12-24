@@ -22,7 +22,11 @@ struct MainView: View {
     private var picked: [Row] { shown.filter { selected.contains($0.id) } }
 
     var body: some View {
-        List(shown, selection: $selected) { RowView(row: $0) }
+        ScrollViewReader { list in
+            List(shown, selection: $selected) { RowView(row: $0) }
+                // One that is added above the others would stay behind the toolbar.
+                .onChange(of: shown.first?.id) { _, id in list.scrollTo(id, anchor: .top) }
+        }
             .scrollContentBackground(.hidden)
             .contextMenu(forSelectionType: UInt64.self) { ids in
                 menu(rows(ids))
