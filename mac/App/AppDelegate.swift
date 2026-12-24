@@ -1,0 +1,164 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let model = Model.shared
+    private var main: NSWindow?
+    private var settings: NSWindow?
+    private var panel: NSPanel?
+    private var splash: Splash?
+
+    func applicationDidFinishLaunching(_: Notification) {
+        // The logo has no light version.
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        NSApp.mainMenu = Menus.make(self)
+        model.asksChanged = { [weak self] in self?.showAsks() }
+        model.openMain = { [weak self] in self?.showMain() }
+        let args = CommandLine.arguments
+        let dir = args.firstIndex(of: "--data-dir").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+        // From the browser: only the question it leads to is shown.
+        if !args.contains("--minimized") {
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                splash = Splash { [weak self] in self?.showMain() }
+            }
+            if splash == nil { showMain() }
+        }
+        Task {
+            // It may have to wait for the disk and the keychain.
+            let state = await Task.detached { Core.start(dataDir: dir) }.value
+            if state?.elsewhere == true { return NSApp.terminate(nil) }
+            guard let state, state.error == nil else {
+                return fail(state?.error ?? "It could not be started.")
+            }
+            started = true
+            model.begin(state)
+        }
+    }
+
+    private var started = false
+
+    private func fail(_ text: String) {
+        splash?.close()
+        splash = nil
+        let a = NSAlert()
+        (a.messageText, a.informativeText, a.alertStyle) = ("EyeDM cannot start", text, .critical)
+        NSApp.activate()
+        a.runModal()
+        NSApp.terminate(nil)
+    }
+
+    // MARK: Windows
+
+    @objc func showMain() {
+        if main == nil {
+            let w = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 720, height: 460),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered, defer: false)
+            w.title = "EyeDM"
+            // The logo in the toolbar says it.
+            w.titleVisibility = .hidden
+            w.brand()
+            w.isReleasedWhenClosed = false
+            w.contentViewController = NSHostingController(rootView: MainView(model: model))
+            w.setContentSize(NSSize(width: 720, height: 460))
+            w.center()
+            w.setFrameAutosaveName("Main")
+            w.delegate = self
+            main = w
+        }
+        if let splash, let main {
+            self.splash = nil
+            splash.fade(into: main)
+        } else {
+            main?.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate()
+    }
+
+    @objc func showSettings() {
+        if settings == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
+            w.title = "Settings"
+            w.styleMask = [.titled, .closable]
+            w.brand()
+            w.isReleasedWhenClosed = false
+            w.center()
+            settings = w
+        }
+        settings?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func addDownload() {
+        showMain()
+        // A window made just now has no view yet that could hear it.
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .addDownload, object: nil) }
+    }
+
+    @objc func clearFinished() { Core.run("clearFinished") }
+
+    /// Comes up in front of the browser without taking the keyboard from it: macOS lets a program
+    /// in the background show a panel, but not come to the front.
+    private func showAsks() {
+        guard !model.asks.isEmpty else { panel?.orderOut(nil); return }
+        if panel == nil {
+            let host = NSHostingController(rootView: AskView(model: model))
+            host.sizingOptions = .preferredContentSize
+            let p = NSPanel(contentViewController: host)
+            p.title = "EyeDM"
+            p.styleMask = [.titled, .closable, .nonactivatingPanel]
+            p.brand()
+            p.isFloatingPanel = true
+            p.hidesOnDeactivate = false
+            p.isReleasedWhenClosed = false
+            p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            p.delegate = self
+            p.center()
+            panel = p
+        }
+        guard let panel, !panel.isVisible else { return }
+        panel.orderFrontRegardless()
+        if NSApp.isActive { panel.makeKey() }
+    }
+
+    func windowShouldClose(_ w: NSWindow) -> Bool {
+        guard w === panel, let a = model.asks.first else { return true }
+        // The next one, if any, takes its place.
+        model.dismiss(a)
+        return false
+    }
+
+    func windowDidChangeOcclusionState(_ n: Notification) {
+        if let main, n.object as? NSWindow === main { model.visible = main.occlusionState.contains(.visible) }
+    }
+
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        showMain()
+        return false
+    }
+
+    // MARK: The end
+
+    func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        guard started else { return .terminateNow }
+        let lost = model.rows.filter(\.lossy)
+        if !lost.isEmpty {
+            let a = NSAlert()
+            a.messageText = "Quit and lose what was received?"
+            a.informativeText = "The server cannot continue later:\n"
+                + lost.prefix(8).map(\.name).joined(separator: "\n")
+            a.addButton(withTitle: "Quit")
+            a.addButton(withTitle: "Cancel")
+            NSApp.activate()
+            if a.runModal() != .alertFirstButtonReturn { return .terminateCancel }
+        }
+        started = false
+        for w in NSApp.windows { w.orderOut(nil) }
+        Task {
+            await Task.detached { tp_shutdown() }.value
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}

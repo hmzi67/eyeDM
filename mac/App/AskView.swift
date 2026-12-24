@@ -1,0 +1,286 @@
+import SwiftUI
+
+/// The panel's content: the first question of those waiting.
+struct AskView: View {
+    let model: Model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let a = model.asks.first {
+                switch a {
+                case .files(let f) where f.count == 1:
+                    FileView(offer: f[0]) { model.dismiss(a) }.id(a.id)
+                case .files(let f): FilesView(files: f, model: model) { model.dismiss(a) }
+                case .video(let v): VideoView(offer: v, model: model) { model.dismiss(a) }.id(a.id)
+                case .prompt(let p): PromptView(prompt: p, model: model) { model.close(a) }.id(a.id)
+                }
+                if model.asks.count > 1 {
+                    Text("\(model.asks.count - 1) more waiting").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
+        .branded()
+    }
+}
+
+/// Where something is saved.
+private struct Target: View {
+    @Binding var name: String
+    @Binding var dir: String
+    var edited: () -> Void = {}
+
+    var body: some View {
+        LabeledContent("Save as") {
+            TextField("Save as", text: Binding(get: { name }, set: { name = $0; edited() })).labelsHidden()
+        }
+        FolderField(dir: $dir, edited: edited)
+    }
+}
+
+struct FolderField: View {
+    @Binding var dir: String
+    var edited: () -> Void = {}
+
+    var body: some View {
+        LabeledContent("Folder") {
+            HStack {
+                Text((dir as NSString).abbreviatingWithTildeInPath)
+                    .lineLimit(1).truncationMode(.middle).help(dir)
+                Spacer()
+                Button("Choose…", action: choose)
+            }
+        }
+    }
+
+    private func choose() {
+        let p = NSOpenPanel()
+        (p.canChooseDirectories, p.canChooseFiles, p.canCreateDirectories) = (true, false, true)
+        p.directoryURL = URL(filePath: dir)
+        // The panel that asks floats, and would cover this one.
+        p.level = .modalPanel
+        if p.runModal() == .OK, let u = p.url {
+            dir = u.path(percentEncoded: false)
+            if dir.count > 1, dir.hasSuffix("/") { dir.removeLast() }
+            edited()
+        }
+    }
+}
+
+/// Cancel, later and now; or what to do about a file in the way.
+private struct Decide: View {
+    let exists: Bool
+    let ready: Bool
+    let cancel: () -> Void
+    let add: (_ start: String, _ existing: String) -> Void
+
+    @State private var start = "now"
+
+    var body: some View {
+        HStack {
+            if exists {
+                Button("Replace", role: .destructive) { add(start, "replace") }
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+                Button("Keep Both") { add(start, "keep") }.keyboardShortcut(.defaultAction).buttonStyle(SweepButton())
+            } else {
+                Button("Download Later") { go("later") }
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+                Button("Download") { go("now") }.keyboardShortcut(.defaultAction).buttonStyle(SweepButton())
+            }
+        }
+        .disabled(!ready)
+    }
+
+    private func go(_ s: String) {
+        start = s
+        add(s, "ask")
+    }
+}
+
+private struct Note: View {
+    let text: String
+    let busy: String?
+
+    var body: some View {
+        if let busy {
+            HStack(spacing: 10) {
+                Eye(width: 72)
+                Text(busy).foregroundStyle(.secondary)
+            }
+        } else if !text.isEmpty {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct FileView: View {
+    @Bindable var offer: FileOffer
+    let cancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(nsImage: Icons.of(offer.name)).resizable().frame(width: 40, height: 40)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading) {
+                Text(offer.name).font(.headline).lineLimit(2).truncationMode(.middle)
+                Text(offer.size.isEmpty ? " " : offer.size).foregroundStyle(.secondary)
+            }
+        }
+        // Who sends it matters more than the end of a long address.
+        Text(offer.url).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            .textSelection(.enabled).help(offer.url)
+        Target(name: $offer.name, dir: $offer.dir) {
+            offer.edited = true
+            offer.exists = false
+        }
+        Note(text: offer.note, busy: offer.asking ? "Asking the server about the file…" : nil)
+        if offer.needsLogin {
+            LoginFields(user: $offer.user, password: $offer.password)
+            Button("Log In") { offer.probe() }.disabled(offer.user.isEmpty)
+        }
+        Decide(exists: offer.exists, ready: !offer.sending && !offer.name.isEmpty, cancel: cancel) {
+            offer.add($0, existing: $1)
+        }
+    }
+}
+
+private struct LoginFields: View {
+    @Binding var user: String
+    @Binding var password: String
+
+    var body: some View {
+        LabeledContent("User name") { TextField("User name", text: $user).labelsHidden() }
+        LabeledContent("Password") { SecureField("Password", text: $password).labelsHidden() }
+    }
+}
+
+private struct FilesView: View {
+    let files: [FileOffer]
+    let model: Model
+    let cancel: () -> Void
+
+    var body: some View {
+        let count = files.count(where: \.picked)
+        Text("\(files.count) downloads").font(.headline)
+        List(files) { FileLine(offer: $0) }.well().frame(height: 260)
+        HStack {
+            Button(count == files.count ? "Select None" : "Select All") {
+                let on = count != files.count
+                for f in files { f.picked = on }
+            }
+            Spacer()
+            Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+            Button("Download Later") { model.add(files, start: "later") }.disabled(count == 0)
+            Button("Download \(count)") { model.add(files, start: "queue") }
+                .keyboardShortcut(.defaultAction).buttonStyle(SweepButton()).disabled(count == 0)
+        }
+    }
+}
+
+private struct FileLine: View {
+    @Bindable var offer: FileOffer
+
+    var body: some View {
+        Toggle(isOn: $offer.picked) {
+            VStack(alignment: .leading) {
+                Text(offer.name).lineLimit(1).truncationMode(.middle)
+                Text(offer.note.isEmpty ? offer.url : offer.note)
+                    .font(.callout).lineLimit(1).truncationMode(.tail)
+                    .foregroundStyle(offer.note.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+            }
+        }
+    }
+}
+
+private struct VideoView: View {
+    @Bindable var offer: VideoOffer
+    let model: Model
+    let cancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text(offer.title).font(.headline).lineLimit(2)
+            if !offer.length.isEmpty { Text(offer.length).foregroundStyle(.secondary) }
+        }
+        Text(offer.url).font(.callout).foregroundStyle(.secondary).lineLimit(1).help(offer.url)
+        if !offer.choices.isEmpty {
+            Picker("Quality", selection: $offer.choice) {
+                ForEach(offer.choices.indices, id: \.self) { i in
+                    let c = offer.choices[i]
+                    Text(c.size.map { "\(c.label), \($0)" } ?? c.label)
+                }
+            }
+            Target(name: $offer.name, dir: $offer.dir) { offer.exists = false }
+        }
+        Note(
+            text: model.toolNote ?? offer.note,
+            busy: model.updatingTool ? "Updating yt-dlp…" : offer.asking ? "Looking for qualities…" : nil)
+        if offer.choices.isEmpty, !offer.asking {
+            HStack {
+                if offer.mayUpdate { Button("Update yt-dlp") { model.updateTool() } }
+                Button("Try Again") {
+                    model.toolNote = nil
+                    offer.probe()
+                }
+            }
+            .disabled(model.updatingTool)
+        }
+        Text("Only download videos that you may save.").font(.callout).foregroundStyle(.secondary)
+        if offer.choices.isEmpty {
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+            }
+        } else {
+            Decide(exists: offer.exists, ready: !offer.sending && !offer.name.isEmpty, cancel: cancel) {
+                offer.add($0, existing: $1)
+            }
+        }
+    }
+}
+
+private struct PromptView: View {
+    let prompt: Prompt
+    let model: Model
+    let done: () -> Void
+
+    @State private var user = ""
+    @State private var password = ""
+    @State private var remember = false
+
+    var body: some View {
+        Text(prompt.title).font(.headline)
+        if !prompt.name.isEmpty { Text(prompt.name).lineLimit(1).truncationMode(.middle) }
+        Text(prompt.text).fixedSize(horizontal: false, vertical: true)
+        if prompt.login {
+            LoginFields(user: $user, password: $password)
+            Toggle("Remember this login", isOn: $remember)
+        }
+        HStack {
+            Spacer()
+            Button(prompt.login ? "Cancel" : "Keep and Stop", role: .cancel) {
+                prompt.answer(restart: false)
+                done()
+            }
+            .keyboardShortcut(.cancelAction)
+            if prompt.login {
+                Button("Log In") {
+                    prompt.answer(
+                        restart: false, login: ["user": user, "password": password, "remember": remember])
+                    done()
+                }
+                .keyboardShortcut(.defaultAction).buttonStyle(SweepButton())
+                .disabled(user.isEmpty)
+            } else {
+                Button("Download Again") {
+                    prompt.answer(restart: true)
+                    done()
+                }
+            }
+        }
+    }
+}

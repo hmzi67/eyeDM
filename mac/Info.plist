@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>com.tidepull.app</string>
+	<key>CFBundleName</key><string>EyeDM</string>
+	<key>CFBundleExecutable</key><string>EyeDM</string>
+	<key>CFBundleIconFile</key><string>EyeDM</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>VERSION</string>
+	<key>CFBundleVersion</key><string>VERSION</string>
+	<key>LSMinimumSystemVersion</key><string>MINIMUM</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSDownloadsFolderUsageDescription</key><string>Finished downloads are saved there.</string>
+	<key>NSDesktopFolderUsageDescription</key><string>You chose this folder for a download.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>You chose this folder for a download.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>You chose this drive for a download.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>You chose this drive for a download.</string>
+</dict>
+</plist>
