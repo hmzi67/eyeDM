@@ -282,6 +282,28 @@ pub fn exit_question(active: usize, lost: &[String]) -> String {
     };
     format!("{head}\n\n{tail}")
 }
+/// "Shut down when finished": what has been chosen and seen so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Plan {
+    pub on: bool,
+    /// A download has come to its end by itself, not because the user stopped it.
+    pub ended: bool,
+}
+impl Plan {
+    pub fn changed(&mut self, old: Option<&Status>, new: &Status) {
+        use Status::*;
+        let end = matches!(new, Complete | Failed(_) | WaitingUser);
+        if end && old.is_some_and(|o| o != new && !matches!(o, Complete | Failed(_))) {
+            self.ended = true;
+        }
+    }
+    /// Is it time? `busy` = something still runs or is going to.
+    pub fn due(&mut self, busy: bool) -> bool {
+        // What ended before the last one does not count.
+        let ended = std::mem::take(&mut self.ended);
+        self.on && ended && !busy
+    }
+}
 pub fn caps(sel: &[&DownloadInfo]) -> Caps {
     let any = |f: &dyn Fn(&DownloadInfo) -> bool| sel.iter().any(|i| f(i));
     let done = |i: &DownloadInfo| i.status == Status::Complete;
@@ -484,5 +506,31 @@ pub mod tests {
         let t = exit_question(3, &a);
         assert!(t.contains("a.bin") && t.contains("continue the others later"));
         assert!(exit_question(2, &[]).contains("You can continue later"));
+    }
+    #[test]
+    fn shutting_down_only_when_the_last_one_ended_by_itself() {
+        use Status::*;
+        let mut p = Plan::default();
+        p.changed(Some(&Downloading), &Complete);
+        assert!(!p.due(false), "not chosen");
+        p.on = true;
+        assert!(!p.due(false), "what ended earlier does not count");
+        p.changed(Some(&Downloading), &Complete);
+        assert!(!p.due(true), "another one still runs");
+        p.changed(Some(&Downloading), &Stopped);
+        assert!(!p.due(false), "the user stopped that one");
+        for end in [Complete, WaitingUser, Failed(EngineError::Timeout)] {
+            p.changed(Some(&Connecting), &end);
+            assert!(p.due(false), "{end:?}");
+            assert!(!p.due(false), "only once");
+        }
+        // Reported again for another reason, such as a new note.
+        p.changed(Some(&Complete), &Complete);
+        p.changed(
+            Some(&Failed(EngineError::Timeout)),
+            &Failed(EngineError::Dns),
+        );
+        p.changed(None, &Complete);
+        assert!(!p.due(false));
     }
 }

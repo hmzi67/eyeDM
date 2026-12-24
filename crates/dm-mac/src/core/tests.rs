@@ -21,7 +21,7 @@ impl Rig {
         };
         // Never the real Downloads folder.
         r.run(json!({ "c": "options", "connections": 4, "limit": null, "dir": r.dir.join("out"), "at_once": 2 }));
-        r.wait(|v| v["t"] == "options" && v["connections"] == 4);
+        r.wait(|v| v["options"]["connections"] == 4);
         r
     }
     fn run(&self, c: Value) -> bool {
@@ -209,4 +209,193 @@ fn chunks_are_parts_of_the_whole() {
     d.progress.size = Some(100);
     let want = [[0.0, 0.5, 0.5, 0.0], [0.5, 1.0, 0.75, 1.0]];
     assert_eq!(chunks(&d), want);
+}
+
+/// Adds a slow file and stops it when a part has arrived.
+fn part_of(r: &Rig, name: &str, size: u64) -> u64 {
+    let mut res = Resource::new(size, 7);
+    res.throttle = Some(10_000);
+    r.server.set(&format!("/{name}"), res);
+    let url = r.server.url(&format!("/{name}"));
+    r.run(json!({ "c": "offer", "text": url }));
+    let f = r.wait(|v| v["t"] == "offer")["files"][0].clone();
+    r.run(
+        json!({ "c": "add", "token": f["token"], "name": name, "dir": r.dir.join("out"),
+        "start": "now", "existing": "ask" }),
+    );
+    let id = r.wait(|v| v["t"] == "row" && v["working"] == true)["id"].clone();
+    let end = Instant::now() + Duration::from_secs(10);
+    while r.core.progress()[0]["part"].as_f64().unwrap_or(0.0) < 0.1 {
+        assert!(Instant::now() < end, "{}", r.core.progress());
+        r.core.drain();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    r.run(json!({ "c": "stop", "ids": [id] }));
+    r.wait(|v| v["t"] == "row" && v["id"] == id && v["canResume"] == true);
+    // The address works no longer.
+    r.server.set(&format!("/{name}"), Resource::new(1, 1));
+    id.as_u64().unwrap()
+}
+
+#[test]
+fn an_expired_link_goes_on_from_the_browser() {
+    let r = Rig::new("renew");
+    let id = part_of(&r, "a.zip", 400_000);
+    let mut fresh = Resource::new(400_000, 7);
+    fresh.cookie = Some("s=secret".into());
+    r.server.set("/fresh", fresh);
+    let from_browser = |path: &str, more: Value| {
+        let u = r.server.url(path);
+        let mut i = json!({ "url": u, "cookies": [{ "url": u, "header": "s=secret" }] });
+        i.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        r.browser(&json!({ "v": 1, "type": "add", "items": [i] }).to_string())
+    };
+    // The name fits but the file does not: a download like any other.
+    r.server.set("/other/a.zip", Resource::new(9_000, 3));
+    r.run(json!({ "c": "renew", "id": id }));
+    from_browser("/other/a.zip", json!({}));
+    let v = r.wait(|v| v["t"] == "offer" || v["t"] == "renewed");
+    assert_eq!(v["files"][0]["name"], "a.zip", "{v}");
+    // The same when it is typed, only that the user is told.
+    let url = r.server.url("/other/a.zip");
+    assert!(!r.run(json!({ "c": "refresh", "id": id, "url": "nonsense" })));
+    r.run(json!({ "c": "refresh", "id": id, "url": url }));
+    let v = r.wait(|v| v["t"] == "renewed");
+    assert!(v["note"].as_str().unwrap().contains("another file"), "{v}");
+    // Nobody waits for it: also an offer.
+    r.run(json!({ "c": "renew", "id": null }));
+    from_browser("/fresh", json!({ "size": 400_000 }));
+    r.wait(|v| v["t"] == "offer");
+    r.run(json!({ "c": "renew", "id": id }));
+    from_browser("/fresh", json!({ "size": 400_000 }));
+    let v = r.wait(|v| v["t"] == "offer" || v["t"] == "renewed");
+    assert_eq!((&v["t"], &v["note"]), (&json!("renewed"), &Value::Null));
+    r.wait(|v| v["t"] == "row" && v["id"] == id && v["complete"] == true);
+    let got = std::fs::read(r.dir.join("out/a.zip")).unwrap();
+    assert!(got == dm_testserver::content(7, 400_000));
+    // It went on, and did not begin again.
+    let log = r.server.log();
+    let mut from = log.iter().filter(|l| l.path == "/fresh");
+    assert!(from.all(|l| l
+        .range
+        .as_deref()
+        .is_some_and(|r| !r.starts_with("bytes=0-"))));
+}
+
+#[test]
+fn the_schedule_starts_only_what_waits_for_it() {
+    let r = Rig::new("schedule");
+    let add = |name: &str, start: &str| {
+        r.server.set(&format!("/{name}"), Resource::new(1000, 1));
+        let url = r.server.url(&format!("/{name}"));
+        r.run(json!({ "c": "offer", "text": url }));
+        let f = r.wait(|v| v["t"] == "offer")["files"][0].clone();
+        r.run(
+            json!({ "c": "add", "token": f["token"], "name": name, "dir": r.dir.join("out"),
+            "start": start, "existing": "ask" }),
+        );
+        r.wait(|v| v["t"] == "row" && v["name"] == name)
+    };
+    let v = add("tonight.zip", "schedule");
+    assert_eq!(
+        (&v["scheduled"], &v["badge"]),
+        (&json!(true), &json!("Queued"))
+    );
+    let later = add("later.zip", "later")["id"].clone();
+    // Several files added at once start the main queue, and not this one.
+    add("now.zip", "queue");
+    r.wait(|v| v["t"] == "row" && v["name"] == "now.zip" && v["complete"] == true);
+    assert!(!r.dir.join("out/tonight.zip").exists());
+    let now = crate::win32::local_time(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64,
+    );
+    let minute = u16::from(now.hour) * 60 + u16::from(now.minute);
+    r.run(
+        json!({ "c": "schedule", "at_once": 2, "schedule": { "enabled": true,
+        "start_min": minute, "stop_min": null, "days": 127, "once_date": null } }),
+    );
+    let o = r.wait(|v| v["options"]["schedule"]["enabled"] == true);
+    assert_eq!(o["options"]["schedule"]["start_min"], minute);
+    r.wait(|v| v["t"] == "row" && v["name"] == "tonight.zip" && v["complete"] == true);
+    assert!(!r.dir.join("out/later.zip").exists());
+    let row = |v: &Value| v["t"] == "row" && v["id"] == later;
+    r.run(json!({ "c": "enqueue", "ids": [later], "on": true }));
+    r.wait(|v| row(v) && v["scheduled"] == true);
+    r.run(json!({ "c": "enqueue", "ids": [later], "on": false }));
+    r.wait(|v| row(v) && v["scheduled"] == false);
+}
+
+#[test]
+fn quick_changes_of_the_settings_all_stay() {
+    let r = Rig::new("settings");
+    let sites = json!([{ "pattern": "https://A.test/x", "connections": 2 },
+        { "pattern": "*.b.test", "connections": 1 }, { "pattern": "a.test", "connections": 4 }]);
+    let proxy = |host: Value, port: u16, user: &str, password: &str| {
+        r.run(
+            json!({ "c": "proxy", "host": host, "port": port, "user": user, "password": password }),
+        )
+    };
+    assert!(r.run(json!({ "c": "sites", "sites": sites })));
+    assert!(proxy("http://Proxy.test/".into(), 3128, "me", "pw-9"));
+    assert!(r.run(
+        json!({ "c": "types", "category": "Video", "extensions": "*.MP4, zip", "dir": "/tmp/v" })
+    ));
+    let v = r.wait(|v| v["t"] == "options" && v["options"]["types"][4]["dir"] == "/tmp/v");
+    let o = &v["options"];
+    assert_eq!(
+        o["sites"],
+        json!([{ "pattern": "*.b.test", "connections": 1 }, { "pattern": "a.test", "connections": 4 }])
+    );
+    assert_eq!(o["proxy"], json!({ "host": "proxy.test", "port": 3128 }));
+    assert_eq!(o["proxyUser"], "me");
+    assert_eq!(o["types"][4]["extensions"], "mp4 zip");
+    // A type belongs to one category.
+    let zips = o["types"][0]["extensions"].as_str().unwrap();
+    assert!(zips.starts_with("rar"), "{zips}");
+    // What cannot be used changes nothing.
+    for (host, port, user, password) in [
+        ("a b", 1, "", ""),
+        ("", 1, "", ""),
+        ("p.test", 0, "", ""),
+        ("p.test", 1, "you", ""),
+        ("p.test", 1, "a:b", "x"),
+    ] {
+        assert!(!proxy(host.into(), port, user, password), "{host} {user}");
+    }
+    assert!(!r.run(json!({ "c": "sites", "sites": [{ "pattern": "a b", "connections": 1 }] })));
+    assert!(!r.run(json!({ "c": "types", "category": "General", "extensions": "", "dir": "/tmp" })));
+    // Refused by the engine: the app hears what is still true.
+    r.run(json!({ "c": "sites", "sites": [{ "pattern": "a.test", "connections": 99 }] }));
+    r.wait(|v| v["t"] == "error");
+    let v = r.core.state();
+    assert_eq!(v["options"]["sites"].as_array().unwrap().len(), 2);
+    // The saved password stays where it is, and is never told.
+    assert!(proxy("p.test".into(), 1, "me", ""));
+    assert_eq!(r.core.lock().proxy_user, "me");
+    assert!(!r.core.state().to_string().contains("pw-9"));
+    let kept = std::fs::read_to_string(r.dir.join("data").join(UI_FILE)).unwrap();
+    assert_eq!(kept, r#"{"proxy_user":"me"}"#);
+    assert!(proxy(Value::Null, 0, "", ""));
+    r.wait(|v| v["t"] == "options" && v["options"]["proxy"].is_null());
+}
+
+#[test]
+fn it_tells_when_everything_is_finished() {
+    let r = Rig::new("done");
+    r.run(json!({ "c": "whenDone", "on": true }));
+    r.server.set("/a.zip", Resource::new(1000, 1));
+    let url = r.server.url("/a.zip");
+    r.run(json!({ "c": "offer", "text": url }));
+    let f = r.wait(|v| v["t"] == "offer")["files"][0].clone();
+    r.run(
+        json!({ "c": "add", "token": f["token"], "name": "a.zip", "dir": r.dir.join("out"),
+        "start": "now", "existing": "ask" }),
+    );
+    r.wait(|v| v["t"] == "finished");
+    assert!(r.dir.join("out/a.zip").exists());
 }

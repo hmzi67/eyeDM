@@ -1,9 +1,9 @@
 //! "Get a new link": the address of an unfinished download has expired. The user starts the
 //! download on its page once more, or pastes a new address, and it goes on where it stopped.
-use super::browser::Hint;
 use super::handed::Handed;
 use super::{batch, file_info, progress, IDCANCEL, IDOK};
 use crate::app::{app, Key, Reply};
+use crate::hint::{matches, problem, Hint, Match};
 use crate::win32::dialog::{self, Dialog, Show};
 use crate::win32::template::Template;
 use crate::win32::theme::{tone, Tone};
@@ -38,40 +38,6 @@ pub fn template() -> Template {
         .default(IDOK, "&Continue", (188, 153, 60, 16))
         .button(IDCANCEL, "Cancel", (252, 153, 54, 16))
         .standalone()
-}
-
-/// How sure it is, before asking the server, that a link leads to the file we want.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Match {
-    /// The size is right. Links often work only once, so the server is not asked first.
-    Sure,
-    /// The name is right and one of the sizes is unknown.
-    Maybe,
-    No,
-}
-fn matches(i: &DownloadInfo, h: &Hint) -> Match {
-    let same = |n: &String| n.eq_ignore_ascii_case(&i.file_name);
-    match (i.size, h.size) {
-        (Some(a), Some(b)) if a == b => Match::Sure,
-        (Some(_), Some(_)) => Match::No,
-        _ if h.name.as_ref().is_some_and(same) => Match::Maybe,
-        _ => Match::No,
-    }
-}
-/// Why the file behind a new link is not the one we have a part of.
-fn problem(i: &DownloadInfo, p: &ProbeInfo) -> Option<String> {
-    let what = match (i.size, p.size) {
-        _ if i.downloaded == 0 => return None,
-        (Some(a), Some(b)) if a != b => format!(
-            "This link leads to another file: {} instead of {}.",
-            format::size(b),
-            format::size(a)
-        ),
-        (Some(_), None) => "The server behind this link does not tell the size of the file.".into(),
-        _ if !p.resumable => "The server behind this link cannot continue a download.".into(),
-        _ => return None,
-    };
-    Some(format!("{what} Nothing was changed."))
 }
 
 /// Something the browser has handed over, until it is clear what it is for.
@@ -305,47 +271,5 @@ pub fn paste(url: &str) -> bool {
             true
         }
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::tests::info;
-
-    fn hint(name: &str, size: Option<u64>) -> Hint {
-        Hint {
-            name: Some(name.into()),
-            size,
-        }
-    }
-    #[test]
-    fn which_browser_download_is_meant() {
-        let i = info(1, "a.zip", Some(100), Status::Stopped);
-        assert_eq!(matches(&i, &hint("other.zip", Some(100))), Match::Sure);
-        assert_eq!(matches(&i, &hint("a.zip", Some(101))), Match::No);
-        assert_eq!(matches(&i, &hint("A.zip", None)), Match::Maybe);
-        assert_eq!(matches(&i, &hint("b.zip", None)), Match::No);
-        assert_eq!(matches(&i, &Hint::default()), Match::No);
-        let i = info(1, "a.zip", None, Status::Stopped);
-        assert_eq!(matches(&i, &hint("a.zip", Some(5))), Match::Maybe);
-    }
-    #[test]
-    fn links_to_something_else() {
-        let p = |size, resumable| ProbeInfo {
-            final_url: "http://a.test/".into(),
-            file_name: "a".into(),
-            size,
-            resumable,
-            category: Category::General,
-            suggested_dir: "C:\\".into(),
-        };
-        let mut i = info(1, "a.zip", Some(100), Status::Stopped);
-        assert_eq!(problem(&i, &p(Some(7), true)), None);
-        i.downloaded = 50;
-        assert_eq!(problem(&i, &p(Some(100), true)), None);
-        assert!(problem(&i, &p(Some(7), true)).unwrap().contains("another"));
-        assert!(problem(&i, &p(None, true)).is_some());
-        assert!(problem(&i, &p(Some(100), false)).is_some());
     }
 }

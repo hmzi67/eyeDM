@@ -221,9 +221,84 @@ pub fn worth_offering(text: &str, rules: &[CategoryRule]) -> Option<String> {
     (known || video_page(&u).is_some()).then_some(u)
 }
 
+/// File types as people type them: "zip, *.rar .7z".
+pub fn extensions(s: &str) -> Vec<String> {
+    let mut v: Vec<String> = vec![];
+    for e in s.split([' ', ',', ';', '\r', '\n', '\t']) {
+        let e = e.trim_start_matches(['*', '.']).to_lowercase();
+        if !e.is_empty() && !v.contains(&e) {
+            v.push(e);
+        }
+    }
+    v
+}
+
+/// Accepts a host or a pattern, and picks the host out of a pasted address.
+pub fn site(s: &str) -> Option<String> {
+    let s = s.trim().to_lowercase();
+    let s = s.split_once("://").map_or(s.as_str(), |x| x.1);
+    let s = s.split(['/', '?', '#']).next().unwrap_or("");
+    let ok = |c: char| c.is_alphanumeric() || ".-*:[]_".contains(c);
+    (!s.is_empty() && s.chars().all(ok)).then(|| s.to_owned())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LoginField {
+    User,
+    Password,
+}
+impl LoginField {
+    pub fn pick<T>(self, user: T, password: T) -> T {
+        if self == LoginField::User {
+            user
+        } else {
+            password
+        }
+    }
+}
+/// What the engine would refuse, checked while the window is still there to correct it.
+pub fn login_problem(user: &str, password: &str) -> Option<(LoginField, &'static str)> {
+    use LoginField::*;
+    let odd = |s: &str| s.len() > 1024 || s.contains(char::is_control);
+    if user.is_empty() {
+        Some((User, "Enter the user name."))
+    } else if user.contains(':') {
+        Some((User, "A user name cannot contain a colon (:)."))
+    } else if odd(user) {
+        Some((User, "This user name cannot be used."))
+    } else if odd(password) {
+        Some((Password, "This password cannot be used."))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typed_file_types() {
+        let v = extensions("zip, *.RAR;.7z\n\tzip *. ");
+        assert_eq!(v, ["zip", "rar", "7z"]);
+    }
+    #[test]
+    fn site_patterns() {
+        assert_eq!(site(" *.Example.com ").as_deref(), Some("*.example.com"));
+        assert_eq!(site("https://a.test/x?y").as_deref(), Some("a.test"));
+        assert_eq!(site("a b"), None);
+        assert_eq!(site(""), None);
+    }
+    #[test]
+    fn logins_the_engine_would_refuse() {
+        let at = |u, p| login_problem(u, p).map(|x| x.0);
+        assert_eq!(at("me@x", "a:b "), None);
+        assert_eq!(at("me", ""), None);
+        let long = "u".repeat(1025);
+        for u in ["", "a:b", "a\nb", &long] {
+            assert_eq!(at(u, "p"), Some(LoginField::User), "{u}");
+        }
+        assert_eq!(at("me", "a\tb"), Some(LoginField::Password));
+    }
     #[test]
     fn origin_keeps_the_scheme_and_unusual_port() {
         assert_eq!(origin("https://u:p@A.test/x?y"), "https://a.test");

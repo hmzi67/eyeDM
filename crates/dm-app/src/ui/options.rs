@@ -1,9 +1,10 @@
 //! Options window. Pages work on copies; nothing changes until OK.
-use super::{prompts::login_problem, set_icon, tool, IDCANCEL, IDOK};
+use super::{set_icon, tool, IDCANCEL, IDOK};
 use crate::app::app;
 use crate::format;
 use crate::icons::{icon, Art};
 use crate::settings::{Duplicate, UiSettings};
+use crate::urls::{extensions, login_problem, site};
 use crate::win32::dialog::{self, Dialog, Tabs};
 use crate::win32::gdi::Icon;
 use crate::win32::template::Template;
@@ -293,17 +294,10 @@ impl SaveTo {
     }
     fn store(&self, w: Wnd) {
         let category = format::CATEGORIES[self.2.get()];
-        let mut extensions: Vec<String> = vec![];
-        for e in w.get(11).split([' ', ',', ';', '\r', '\n', '\t']) {
-            let e = e.trim_start_matches(['*', '.']).to_lowercase();
-            if !e.is_empty() && !extensions.contains(&e) {
-                extensions.push(e);
-            }
-        }
         let dir = PathBuf::from(w.get(12).trim());
         let rule = CategoryRule {
             category,
-            extensions,
+            extensions: extensions(&w.get(11)),
             dir,
         };
         let v = &mut self.0.settings.borrow_mut().categories;
@@ -534,14 +528,6 @@ impl Page for Connection {
 struct LimitDlg {
     old: Option<SiteLimit>,
     out: RefCell<Option<SiteLimit>>,
-}
-/// Accepts a host or a pattern, and picks the host out of a pasted address.
-fn site(s: &str) -> Option<String> {
-    let s = s.trim().to_lowercase();
-    let s = s.split_once("://").map_or(s.as_str(), |x| x.1);
-    let s = s.split(['/', '?', '#']).next().unwrap_or("");
-    let ok = |c: char| c.is_alphanumeric() || ".-*:[]_".contains(c);
-    (!s.is_empty() && s.chars().all(ok)).then(|| s.to_owned())
 }
 impl Dialog for LimitDlg {
     fn template(&self) -> Template {
@@ -982,12 +968,5 @@ mod tests {
             run_command("C:\\t.exe".as_ref(), None),
             "\"C:\\t.exe\" --minimized"
         );
-    }
-    #[test]
-    fn site_patterns() {
-        assert_eq!(site(" *.Example.com ").as_deref(), Some("*.example.com"));
-        assert_eq!(site("https://a.test/x?y").as_deref(), Some("a.test"));
-        assert_eq!(site("a b"), None);
-        assert_eq!(site(""), None);
     }
 }

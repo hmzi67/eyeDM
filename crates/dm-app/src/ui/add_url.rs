@@ -1,7 +1,7 @@
 //! "Add a link", with optional login.
-use super::{prompts::login_problem, IDCANCEL, IDOK};
+use super::{IDCANCEL, IDOK};
 use crate::app::{app, Key};
-use crate::urls;
+use crate::urls::{self, login_problem};
 use crate::win32::dialog::{self, Dialog, Show};
 use crate::win32::template::Template;
 use crate::win32::*;

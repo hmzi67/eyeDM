@@ -2,7 +2,7 @@
 use super::{set_icon, tray, IDCANCEL, IDOK};
 use crate::app::{app, Key};
 use crate::icons::{icon, Art};
-use crate::model;
+use crate::model::{self, Plan};
 use crate::win32::dialog::{self, Dialog, Show};
 use crate::win32::gdi::Icon;
 use crate::win32::template::Template;
@@ -16,28 +16,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::WM_NEXTDLGCTL;
 const SECONDS: u32 = 60;
 const TICK: usize = 1;
 
-/// What has been chosen and seen so far.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Plan {
-    on: bool,
-    /// A download has come to its end by itself, not because the user stopped it.
-    ended: bool,
-}
-impl Plan {
-    fn changed(&mut self, old: Option<&Status>, new: &Status) {
-        use Status::*;
-        let end = matches!(new, Complete | Failed(_) | WaitingUser);
-        if end && old.is_some_and(|o| o != new && !matches!(o, Complete | Failed(_))) {
-            self.ended = true;
-        }
-    }
-    /// Is it time? `busy` = something still runs or is going to.
-    fn due(&mut self, busy: bool) -> bool {
-        // What ended before the last one does not count.
-        let ended = std::mem::take(&mut self.ended);
-        self.on && ended && !busy
-    }
-}
 thread_local! {
     static PLAN: Cell<Plan> = const { Cell::new(Plan { on: false, ended: false }) };
     /// The program is closing for this reason.
@@ -173,37 +151,5 @@ fn leave(w: Wnd) {
     // The user was asked something on the way and chose to stay.
     if !app().quitting.get() {
         LEAVING.set(false);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use Status::*;
-
-    #[test]
-    fn only_when_the_last_one_ended_by_itself() {
-        let mut p = Plan::default();
-        p.changed(Some(&Downloading), &Complete);
-        assert!(!p.due(false), "not chosen");
-        p.on = true;
-        assert!(!p.due(false), "what ended earlier does not count");
-        p.changed(Some(&Downloading), &Complete);
-        assert!(!p.due(true), "another one still runs");
-        p.changed(Some(&Downloading), &Stopped);
-        assert!(!p.due(false), "the user stopped that one");
-        for end in [Complete, WaitingUser, Failed(EngineError::Timeout)] {
-            p.changed(Some(&Connecting), &end);
-            assert!(p.due(false), "{end:?}");
-            assert!(!p.due(false), "only once");
-        }
-        // Reported again for another reason, such as a new note.
-        p.changed(Some(&Complete), &Complete);
-        p.changed(
-            Some(&Failed(EngineError::Timeout)),
-            &Failed(EngineError::Dns),
-        );
-        p.changed(None, &Complete);
-        assert!(!p.due(false));
     }
 }

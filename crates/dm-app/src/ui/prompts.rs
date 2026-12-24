@@ -3,7 +3,7 @@ use super::{set_icon, IDCANCEL, IDOK};
 use crate::app::{app, Key};
 use crate::format;
 use crate::icons::{icon, Art};
-use crate::urls;
+use crate::urls::{self, login_problem};
 use crate::win32::dialog::{self, Dialog, Show};
 use crate::win32::gdi::Icon;
 use crate::win32::template::Template;
@@ -43,37 +43,6 @@ pub fn templates() -> Vec<(&'static str, Template)> {
         ("restart", restart_template("Title")),
         ("login", login_template()),
     ]
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum LoginField {
-    User,
-    Password,
-}
-impl LoginField {
-    pub fn pick<T>(self, user: T, password: T) -> T {
-        if self == LoginField::User {
-            user
-        } else {
-            password
-        }
-    }
-}
-/// What the engine would refuse, checked while the window is still there to correct it.
-pub fn login_problem(user: &str, password: &str) -> Option<(LoginField, &'static str)> {
-    use LoginField::*;
-    let odd = |s: &str| s.len() > 1024 || s.contains(char::is_control);
-    if user.is_empty() {
-        Some((User, "Enter the user name."))
-    } else if user.contains(':') {
-        Some((User, "A user name cannot contain a colon (:)."))
-    } else if odd(user) {
-        Some((User, "This user name cannot be used."))
-    } else if odd(password) {
-        Some((Password, "This password cannot be used."))
-    } else {
-        None
-    }
 }
 
 /// Logins to remember, held back until a server has accepted them.
@@ -461,17 +430,6 @@ mod tests {
             },
             origin: None,
         }
-    }
-    #[test]
-    fn logins_the_engine_would_refuse() {
-        let at = |u, p| login_problem(u, p).map(|x| x.0);
-        assert_eq!(at("me@x", "a:b "), None);
-        assert_eq!(at("me", ""), None);
-        let long = "u".repeat(1025);
-        for u in ["", "a:b", "a\nb", &long] {
-            assert_eq!(at(u, "p"), Some(LoginField::User), "{u}");
-        }
-        assert_eq!(at("me", "a\tb"), Some(LoginField::Password));
     }
     #[test]
     fn logins_are_kept_only_once_they_worked() {
