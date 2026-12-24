@@ -342,6 +342,7 @@ pub mod tests {
             downloaded: 0,
             speed_limit: None,
             video: None,
+            live: false,
         }
     }
     fn set() -> Downloads {

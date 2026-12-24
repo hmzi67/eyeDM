@@ -363,6 +363,7 @@ impl Sim {
                     speed_limit: None,
                     status,
                     video: path.starts_with("watch/").then(|| "1080p MP4".into()),
+                    live: false,
                 },
                 scenario: scenario(&url),
                 segs: vec![],
@@ -714,6 +715,18 @@ impl Sim {
                 self.probes.retain(|p| p.1 != r);
                 self.video_probes.retain(|p| p.1 != r);
             }
+            Command::ProbeVideoList { req, .. } => self.events.push(Event::VideoListProbed {
+                req,
+                result: Err(EngineError::InvalidState),
+            }),
+            Command::AddVideoList { req, .. } => self.events.push(Event::VideoListAdded {
+                req,
+                result: Err(EngineError::InvalidState),
+            }),
+            Command::ReadPage { req, .. } => self.events.push(Event::PageRead {
+                req,
+                result: Err(EngineError::InvalidState),
+            }),
             Command::ProbeVideo { req, page } => {
                 let r = match video_problem(&page.url, self.tool) {
                     Some(e) => Err(EngineError::Video(e)),
@@ -912,6 +925,7 @@ impl Sim {
                 })
                 .collect(),
             default_choice: 2,
+            live: false,
             suggested_dir: self.dir_for(Category::Video),
         }
     }
@@ -1030,6 +1044,7 @@ impl Sim {
             url: a.request.url,
             referer: a.request.referer,
             video: video.map(|c| c.label),
+            live: false,
         };
         let scenario = match scenario(&info.url) {
             Scenario::Auth if a.request.credentials.is_some() => Scenario::Normal,

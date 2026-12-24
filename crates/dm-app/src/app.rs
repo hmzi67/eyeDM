@@ -254,6 +254,9 @@ impl App {
             Event::ProbeDone { req, result } => self.reply(req, Reply::Probe(result)),
             Event::AddDone { req, result } => self.reply(req, Reply::Add(result)),
             Event::VideoProbed { req, result } => self.reply(req, Reply::Video(result)),
+            Event::VideoListProbed { .. }
+            | Event::VideoListAdded { .. }
+            | Event::PageRead { .. } => {}
             Event::VideoToolUpdated { req, result } => self.reply(req, Reply::Tool(result)),
             Event::Changed(i) => {
                 if !crate::model::is_active(&i.status) {

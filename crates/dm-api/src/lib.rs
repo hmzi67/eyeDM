@@ -41,7 +41,7 @@ pub enum Category {
 
 #[derive(Clone, Debug, Default)]
 pub struct RequestSpec {
-    pub url: String, // http/https only
+    pub url: String, // http, https or ftp
     pub referer: Option<String>,
     pub credentials: Option<Credentials>,
     /// From the browser. Each is sent only to the scheme, host and port of its `url`.
@@ -80,6 +80,56 @@ pub struct VideoInfo {
     pub choices: Vec<VideoChoice>, // best first, sound only last; never empty
     pub default_choice: usize,
     pub suggested_dir: PathBuf,
+    /// Being broadcast now: it is recorded from here on, and Stop ends and keeps the recording.
+    pub live: bool,
+}
+/// The videos of a playlist, in its order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoList {
+    pub title: String,
+    pub entries: Vec<VideoListEntry>, // never empty
+    /// There are more than are given here.
+    pub cut: bool,
+    pub suggested_dir: PathBuf,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoListEntry {
+    pub url: String,
+    pub title: String,
+    pub duration_secs: Option<u64>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VideoQuality {
+    /// The best that is not higher; the lowest there is if all are.
+    UpTo(u32),
+    Best,
+    SoundOnly,
+}
+/// Each entry becomes a video of its own in the list of downloads, named after its title.
+#[derive(Clone, Debug)]
+pub struct AddVideoList {
+    pub entries: Vec<VideoListEntry>, // those the user picked
+    pub quality: VideoQuality,
+    pub dir: PathBuf,
+    pub category: Category,
+    pub start: StartMode,
+}
+/// What one page links to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageLinks {
+    pub title: String,
+    pub links: Vec<PageLink>, // in the page's order, each address once
+    /// There are more than are given here.
+    pub cut: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageLink {
+    pub url: String,       // absolute; http, https or ftp
+    pub text: String,      // of the link or picture; may be empty
+    pub file_name: String, // a guess from the address, sanitised
+    pub category: Category,
+    /// Leads to another host than the page's.
+    pub elsewhere: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VideoChoice {
@@ -161,6 +211,8 @@ pub struct DownloadInfo {
     pub speed_limit: Option<u64>,
     /// The chosen quality; Some = a video. One that yt-dlp fetches has no segments.
     pub video: Option<String>,
+    /// A broadcast that is recorded: no size, and Stop ends and keeps it.
+    pub live: bool,
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Progress {
@@ -265,7 +317,22 @@ pub enum Command {
         req: RequestId,
         request: RequestSpec,
     },
-    CancelProbe(RequestId), // also for ProbeVideo
+    CancelProbe(RequestId), // also for ProbeVideo, ProbeVideoList and ReadPage
+    /// Answered by VideoListProbed.
+    ProbeVideoList {
+        req: RequestId,
+        page: VideoPage,
+    },
+    /// Answered by VideoListAdded.
+    AddVideoList {
+        req: RequestId,
+        list: AddVideoList,
+    },
+    /// Looks for links on one page. Answered by PageRead.
+    ReadPage {
+        req: RequestId,
+        request: RequestSpec,
+    },
     ProbeVideo {
         req: RequestId,
         page: VideoPage,
@@ -359,6 +426,19 @@ pub enum Event {
     VideoProbed {
         req: RequestId,
         result: Result<VideoInfo, EngineError>,
+    },
+    VideoListProbed {
+        req: RequestId,
+        result: Result<VideoList, EngineError>,
+    },
+    /// All of them or none.
+    VideoListAdded {
+        req: RequestId,
+        result: Result<Vec<DownloadId>, EngineError>,
+    },
+    PageRead {
+        req: RequestId,
+        result: Result<PageLinks, EngineError>,
     },
     /// The version now installed.
     VideoToolUpdated {

@@ -326,6 +326,7 @@ impl Shared {
         let choice = r.video.as_ref().and_then(|v| Choice::parse(&v.choice));
         DownloadInfo {
             video: choice.map(|c| c.label()),
+            live: false,
             id: self.id,
             url: c.page.as_ref().map_or(&r.url, |p| &p.url).clone(),
             referer: r.referer.clone(),

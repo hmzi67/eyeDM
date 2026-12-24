@@ -494,6 +494,9 @@ impl Inner {
                     }
                 }
             }
+            Event::VideoListProbed { .. }
+            | Event::VideoListAdded { .. }
+            | Event::PageRead { .. } => return,
             Event::VideoToolUpdated { req, result } => {
                 self.asked.remove(&req);
                 json!({ "t": "tool", "note": match result {

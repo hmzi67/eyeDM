@@ -1015,6 +1015,18 @@ impl Manager {
     fn command(&mut self, c: Command) {
         match c {
             Command::ProbeVideo { req, page } => self.probe_video(req, page),
+            Command::ProbeVideoList { req, .. } => self.view.emit(Event::VideoListProbed {
+                req,
+                result: Err(EngineError::InvalidState),
+            }),
+            Command::AddVideoList { req, .. } => self.view.emit(Event::VideoListAdded {
+                req,
+                result: Err(EngineError::InvalidState),
+            }),
+            Command::ReadPage { req, .. } => self.view.emit(Event::PageRead {
+                req,
+                result: Err(EngineError::InvalidState),
+            }),
             Command::UpdateVideoTool(req) => self.update_tool(req),
             Command::AddVideo { req, item } => {
                 let start = item.start;
@@ -1730,6 +1742,7 @@ fn describe(
         choices,
         default_choice,
         suggested_dir,
+        live: false,
     })
 }
 
