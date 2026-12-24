@@ -245,6 +245,7 @@ impl Progress {
             AMOUNT,
             &match size {
                 Some(n) => format!("{} of {}", format::size(p.downloaded), format::size(n)),
+                None if i.live => format!("{} recorded", format::size(p.downloaded)),
                 None => format!("{} received, size unknown", format::size(p.downloaded)),
             },
         );
@@ -258,6 +259,10 @@ impl Progress {
         s.set(
             12,
             &match (&i.video, i.resumable) {
+                (Some(q), _) if small::recording(&i) => {
+                    format!("{q}, live (stopping keeps the recording)")
+                }
+                (Some(q), _) if i.live => q.clone(),
                 (Some(q), Some(false)) => format!("{q} (stopping loses the received data)"),
                 (Some(q), _) => q.clone(),
                 (None, Some(true)) => "Yes".into(),
@@ -277,6 +282,7 @@ impl Progress {
             match i.status {
                 Status::WaitingUser => "&Answer...",
                 _ if go => "&Start",
+                _ if small::recording(&i) => "&Stop",
                 _ => "&Pause",
             },
         );

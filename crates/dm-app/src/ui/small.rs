@@ -77,14 +77,46 @@ pub fn notice_as(title: &str, text: &str, how: Show) {
 
 // ---- Stopping ----
 
-/// Every way of stopping comes through here, so that none loses data without asking.
+/// A live broadcast that is being recorded: stopping ends it for good, and what there is of it
+/// is kept.
+pub fn recording(i: &DownloadInfo) -> bool {
+    i.live && model::can_stop(&i.status)
+}
+/// What would be lost by stopping. The engine calls a recording not resumable too, but keeps it.
+pub fn lost<'a>(affected: impl Iterator<Item = &'a DownloadInfo>) -> Vec<String> {
+    model::lost_by_stopping(affected.filter(|i| !i.live))
+}
+fn ends_warning(names: &[String]) -> Option<String> {
+    const MOST: usize = 10;
+    let more = match names.len() {
+        0 => return None,
+        n if n > MOST => format!("\n...and {} more", n - MOST),
+        _ => String::new(),
+    };
+    let list = names[..names.len().min(MOST)].join("\n");
+    Some(format!(
+        "A live recording ends when it is stopped. What was recorded until then is kept, but it \
+         cannot go on later:\n\n{list}{more}"
+    ))
+}
+/// Every way of stopping comes through here, so that none loses data or ends a
+/// recording without asking.
 /// `affected` picks the downloads that would stop. False = the user decided against it.
 fn may_stop(owner: Wnd, affected: impl Fn(&DownloadInfo) -> bool) -> bool {
-    let lost = app().with_list(|d, _| model::lost_by_stopping(d.values().filter(|i| affected(i))));
-    model::loss_warning(&lost).is_none_or(|t| {
-        let q = format!("{t}\n\nStop anyway?");
-        message_box(owner, "Stop", &q, BoxKind::YesNoWarn)
-    })
+    let (lost, ends) = app().with_list(|d, _| {
+        let all = || d.values().filter(|i| affected(i));
+        let ends = all().filter(|i| recording(i));
+        (
+            lost(all()),
+            ends.map(|i| i.file_name.clone()).collect::<Vec<_>>(),
+        )
+    });
+    let t: Vec<_> = [model::loss_warning(&lost), ends_warning(&ends)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let q = format!("{}\n\nStop anyway?", t.join("\n\n"));
+    t.is_empty() || message_box(owner, "Stop", &q, BoxKind::YesNoWarn)
 }
 pub fn stop(owner: Wnd, ids: Vec<DownloadId>) -> bool {
     let go = may_stop(owner, |i| ids.contains(&i.id));
