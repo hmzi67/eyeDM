@@ -27,6 +27,8 @@ pub mod cmd {
     pub const IMPORT: u16 = 1004;
     pub const EXIT: u16 = 1005;
     pub const PASTE: u16 = 1006;
+    pub const VIDEO_LIST: u16 = 1007;
+    pub const PAGE_LINKS: u16 = 1008;
     pub const STOP: u16 = 1010;
     pub const REMOVE: u16 = 1011;
     pub const RESUME: u16 = 1012;
@@ -359,6 +361,8 @@ fn main_menu(start: Vec<M>, stop: Vec<M>, pause: &str) -> Vec<M> {
     vec![
         c(cmd::ADD, "&New download...\tCtrl+N"),
         c(cmd::BATCH, "New downloads from the clip&board...\tCtrl+B"),
+        c(cmd::VIDEO_LIST, "Videos of a pla&ylist..."),
+        c(cmd::PAGE_LINKS, "Links of a pa&ge..."),
         Sub(
             "&Lists of addresses".into(),
             vec![
@@ -684,6 +688,8 @@ pub fn command(id: u16) {
                 batch::open(v);
             }
         }
+        cmd::VIDEO_LIST => super::video_list::open("", dialog::Show::Front),
+        cmd::PAGE_LINKS => super::page_links::open(),
         cmd::EXPORT => export(w),
         cmd::IMPORT => import(w),
         cmd::EXIT => tray::quit(),

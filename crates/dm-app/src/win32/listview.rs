@@ -54,6 +54,21 @@ pub fn set_cell(w: Wnd, row: i32, col: i32, text: &str) {
     }
     w.send(LVM_SETITEMTEXTW, row as usize, &i as *const _ as isize);
 }
+/// Adds a row. Much faster than `set_cell` for a list with thousands.
+pub fn insert(w: Wnd, row: i32, cells: &[&str]) {
+    for (col, text) in cells.iter().enumerate() {
+        let t = wide(text);
+        let mut i = item(row, col as i32);
+        i.pszText = t.as_ptr() as *mut u16;
+        let msg = if col == 0 {
+            i.mask = LVIF_TEXT;
+            LVM_INSERTITEMW
+        } else {
+            LVM_SETITEMTEXTW
+        };
+        w.send(msg, row as usize, &i as *const _ as isize);
+    }
+}
 /// Makes the list show exactly `rows`, touching only what differs.
 pub fn sync(w: Wnd, rows: &[Vec<String>]) {
     while count(w) > rows.len() as i32 {
