@@ -3,73 +3,152 @@
   <img src="docs/images/logo.webp" width="160" alt="">
 </picture></p>
 <h1 align="center">EyeDM</h1>
-<p align="center">A free download manager for Windows and macOS, written in Rust.</p>
+<p align="center"><b>A fast, free download manager for macOS and Windows.</b><br>
+Files in several parts at once, downloads that resume, and videos straight from your browser.</p>
 
-EyeDM downloads a file in several parts at once, picks up where it stopped after an interruption,
-and takes over downloads from Chrome, Edge and Brave. It is a small native program, with no
-Electron and no web view.
+<p align="center">
+  <a href="#install-on-a-mac"><img src="https://img.shields.io/badge/macOS-14%2B-0b162e?logo=apple&logoColor=white" alt="macOS 14 or later"></a>
+  <a href="#install-on-windows"><img src="https://img.shields.io/badge/Windows-64--bit-0b162e" alt="64-bit Windows"></a>
+  <img src="https://img.shields.io/badge/engine-Rust-3f8fd0?logo=rust&logoColor=white" alt="Engine written in Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-4fc9c0" alt="MIT licence"></a>
+</p>
+
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#install-on-a-mac">Mac</a> ·
+  <a href="#install-on-windows">Windows</a> ·
+  <a href="#using-it">Using it</a> ·
+  <a href="#limits">Limits</a> ·
+  <a href="#for-developers">For developers</a>
+</p>
 
 <p align="center"><img src="docs/images/main.png" width="720" alt="The main window on a Mac with sample downloads: two running in eight parts each, one paused, one failed, two done"></p>
 
-The pictures show the Mac app. On Windows the program looks different and is still called Tidepull,
-its name until now; so are some folders on a Mac.
+EyeDM takes over downloads from Chrome, Edge and Brave, fetches each file over several connections,
+and picks up where it stopped after an interruption. It is a small native program: no Electron and no web view.
 
 ## Features
 
-- **Several connections per file**, up to 32. When one part finishes early, it helps with another.
-- **Resume** after a pause, a lost connection, a crash or a restart.
-- **Expired links:** *Get a new link* continues the same file from a fresh address.
-- **Browser add-on** for Chrome, Edge and Brave that hands downloads to the app.
-- **Videos** from YouTube and other streaming sites, with a choice of quality, through
+- ⚡ **Several connections per file**, up to 32. When one part finishes early, it helps with another,
+  and the progress bar shows every part.
+- 🔁 **Resume** after a pause, a lost connection, a crash or a restart.
+- 🌐 **Browser add-on** for Chrome, Edge and Brave that hands downloads to the app.
+- 🎬 **Videos** from YouTube and other streaming sites, with a choice of quality, through
   [yt-dlp](https://github.com/yt-dlp/yt-dlp).
-- **Queues, a schedule, speed limits, categories** and lists of links.
-- **Shut down the PC when finished**, with a 60-second countdown you can cancel.
-- **Private:** no account, no analytics, no server of its own.
+- 📋 **Many links at once:** paste a text, and EyeDM finds the addresses in it.
+- 🔒 **Private:** no account, no analytics, no server of its own. Saved logins are encrypted.
 
-<p align="center"><img src="docs/images/add.png" width="480" alt="The question before a download: its name, size and folder"></p>
+| | macOS | Windows |
+|---|:---:|:---:|
+| Parts, resume, queue, speed limit | ✅ | ✅ |
+| Browser add-on and videos | ✅ | ✅ |
+| Schedule | – | ✅ |
+| *Get a new link* for an expired address | – | ✅ |
+| Shut down when finished | – | ✅ |
+| Proxy and per-site limits | – | ✅ |
+| Themes and your own categories | – | ✅ |
 
-## Install
+The pictures show the Mac app. The Windows app looks different and is still called **Tidepull**, the
+project's earlier name; so are some folders on a Mac.
 
-1. Download `Tidepull-Setup.exe` from the [latest release](https://github.com/SarmadRazaq/tidepull/releases/latest)
-   and run it. It needs no administrator rights.
-2. Add the browser add-on, which is not in the Chrome Web Store: in Tidepull, open
-   **Menu > Options > Browsers** and follow the steps there.
+## Install on a Mac
 
-The installer is not signed, so Windows may show a "Windows protected your PC" warning. You can compare
-the file with `SHA256SUMS.txt` in the release, or build it yourself.
+There is no ready-made download yet, so you build it yourself. You need macOS 14 or later,
+[Rust](https://rustup.rs/) and Xcode's command line tools with Swift 6 (`xcode-select --install`).
 
-Tidepull needs 64-bit Windows and has only been tried on Windows 11. For videos in higher qualities, install
-[ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](https://nodejs.org/) helps too.
-
-## On a Mac
-
-There is no ready-made download; build it with [Rust](https://rustup.rs/) and Xcode's command line tools
-(Swift 6), on macOS 14 or later:
+**1. Build and install the app**
 
 ```sh
+git clone https://github.com/hmzi67/eyeDM.git
+cd eyeDM
 mac/build.sh     # makes dist/EyeDM.app
-mac/install.sh   # puts it in ~/Applications and registers it with Chrome, Edge and Brave
+mac/install.sh   # puts it in ~/Applications and registers it with your browsers
 ```
 
-Then add the add-on as `mac/install.sh` says at its end. `mac/install.sh --uninstall` removes both again.
-The app is signed for your own Mac only, so a copy of it will be refused on another one.
+**2. Add the browser add-on**
 
-For videos: `brew install yt-dlp ffmpeg`. Logins are encrypted with a key in the keychain; after you build a
-new version, macOS asks once whether it may use that key (choose *Always Allow*).
+1. Open the browser's extensions page, such as `chrome://extensions`, and turn on **Developer mode**.
+2. Choose **Load unpacked** and pick `~/Library/Application Support/Tidepull/extension`.
+   In the file dialog, <kbd>⌘</kbd><kbd>⇧</kbd><kbd>G</kbd> lets you paste that path.
 
-The Mac version downloads, resumes and queues with the same engine. It does not yet have the schedule,
-*Get a new link*, shutting down when finished, a proxy setting, per-site limits, themes and the choice of own categories.
+**3. For videos** (optional)
+
+```sh
+brew install yt-dlp ffmpeg
+```
+
+<details>
+<summary>Updating, removing and the keychain question</summary>
+
+- **Update:** quit EyeDM, run `git pull`, then both scripts again. Reload the add-on on the extensions page.
+- **Remove:** `mac/install.sh --uninstall`. Your downloads and the list stay.
+- **Keychain:** logins are encrypted with a key in the keychain. After you build a new version, macOS asks
+  once whether it may use that key; choose *Always Allow*.
+- The app is signed for your own Mac only, so a copy of it will be refused on another one.
+
+</details>
+
+## Install on Windows
+
+EyeDM has no Windows release of its own yet. The installer below is from the original
+[Tidepull](https://github.com/SarmadRazaq/tidepull) project and does not contain the changes made here; for those,
+[build it yourself](#build-on-windows).
+
+1. Download `Tidepull-Setup.exe` from [Tidepull's latest release](https://github.com/SarmadRazaq/tidepull/releases/latest)
+   and run it. It needs no administrator rights.
+2. In Tidepull, open **Menu > Options > Browsers** and follow the steps there to add the browser add-on.
+
+The installer is not signed, so Windows may show a "Windows protected your PC" warning. You can compare the file
+with `SHA256SUMS.txt` in the release. It needs 64-bit Windows and has only been tried on Windows 11. For videos in
+higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](https://nodejs.org/) helps too.
+
+## Using it
+
+- **From the browser:** click a download as usual. EyeDM asks for the name and folder, then starts.
+- **By hand:** choose **Add Download** (<kbd>⌘</kbd><kbd>N</kbd> on a Mac) and paste one address, or a text with several.
+- **Videos:** use the button that the add-on shows on a player, then pick a quality.
+- **Settings** (<kbd>⌘</kbd><kbd>,</kbd> on a Mac): folder, connections for each file, downloads at once and the speed limit.
+
+<p align="center"><img src="docs/images/add.png" width="480" alt="The question before a download: its name, size and folder"></p>
 
 ## Limits
 
 - No FTP, no torrents and no site grabber.
+- No DRM-protected video, no live streams and no playlists. Only download what you may save.
 - Basic logins only; Digest is not supported. Some proxies refuse plain `http://`.
-- No DRM-protected video and no live streams. Only download what you may save.
 - If a server gives no version information (ETag or Last-Modified), EyeDM may not notice that a file
   changed between two sessions. Compare checksums for important files.
 - After a crash, up to about 5 seconds of data is downloaded again.
 
-## Build
+## For developers
+
+```mermaid
+flowchart LR
+  B[Browser add-on] -->|native messaging| H[dm-host]
+  H --> A[Mac or Windows app]
+  A --> E[dm-engine]
+  E -->|several connections| S[(Web server)]
+  E -->|videos| Y[yt-dlp and ffmpeg]
+```
+
+| Folder | Purpose |
+|---|---|
+| `crates/dm-engine` | Downloading, resuming, queues, limits and storage |
+| `crates/dm-mac`, `mac` | The Mac app: a bridge to the engine, and the windows in Swift |
+| `crates/dm-app` | The Windows app, drawn with the plain Win32 API |
+| `crates/dm-api` | The interface between the engine and the apps |
+| `crates/dm-host` | Passes downloads from the add-on to the app |
+| `crates/dm-setup` | Installer and uninstaller for Windows |
+| `crates/dm-testserver` | A local server that misbehaves on purpose, for tests |
+| `extension` | The browser add-on, in plain JavaScript |
+
+More to read: [how the browser part works](docs/BROWSER.md), [how videos work](docs/VIDEO.md),
+[tests and pull requests](CONTRIBUTING.md), [security](SECURITY.md).
+
+Settings and unfinished downloads are kept in `~/Library/Application Support/Tidepull` on a Mac and in
+`%LOCALAPPDATA%\Tidepull` on Windows, where cookies and logins are encrypted with Windows' own data protection.
+
+### Build on Windows
 
 You need [Rust](https://rustup.rs/) 1.100 or later with the GNU toolchain. Visual Studio and a C compiler are
 not needed.
@@ -80,31 +159,15 @@ cargo +stable-x86_64-pc-windows-gnu build --release
 ```
 
 This makes `target/release/tidepull.exe`. Start it with `--mock` to see the window with sample data.
-[CONTRIBUTING.md](CONTRIBUTING.md) covers the tests and the installer.
 
-## How it is put together
+## Credits and licence
 
-| Folder | Purpose |
-|---|---|
-| `crates/dm-engine` | Downloading, resuming, queues, limits and storage |
-| `crates/dm-app` | The windows, drawn with the plain Win32 API |
-| `crates/dm-api` | The interface between the two |
-| `crates/dm-host` | Passes downloads from the add-on to the app ([docs/BROWSER.md](docs/BROWSER.md)) |
-| `crates/dm-mac`, `mac` | The Mac app: a bridge to the engine, and the windows in Swift |
-| `crates/dm-setup` | Installer and uninstaller |
-| `crates/dm-testserver` | A local server that misbehaves on purpose, for tests |
-| `extension` | The browser add-on, in plain JavaScript |
+EyeDM is based on [Tidepull](https://github.com/SarmadRazaq/tidepull) by SarmadRazaq and is under the
+[MIT licence](LICENSE).
 
-Videos are described in [docs/VIDEO.md](docs/VIDEO.md). Settings and unfinished downloads are kept in
-`%LOCALAPPDATA%\Tidepull`; cookies and logins there are encrypted with Windows' own data protection.
-On a Mac the folder is `~/Library/Application Support/Tidepull`.
-
-## Licence
-
-[MIT](LICENSE). The libraries it uses are listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt)
-(for the Mac: [mac/THIRD-PARTY-LICENSES.txt](mac/THIRD-PARTY-LICENSES.txt)). The installer
-also carries an unchanged `yt-dlp.exe`, a separate program under the GPL version 3 or later; see
+The libraries it uses are listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt)
+(for the Mac: [mac/THIRD-PARTY-LICENSES.txt](mac/THIRD-PARTY-LICENSES.txt)). The Windows installer also carries an
+unchanged `yt-dlp.exe`, a separate program under the GPL version 3 or later; see
 [scripts/yt-dlp-licence.txt](scripts/yt-dlp-licence.txt).
 
-EyeDM is not connected with any other download manager, with yt-dlp, or with the other projects of
-the same name.
+EyeDM is not connected with any other download manager, with yt-dlp, or with the other projects of the same name.
