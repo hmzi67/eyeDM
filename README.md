@@ -123,7 +123,7 @@ higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](
 ## For developers
 
 ```mermaid
-flowchart LR
+flowchart TB
   B[Browser add-on] -->|native messaging| H[dm-host]
   H --> A[Mac or Windows app]
   A --> E[dm-engine]
