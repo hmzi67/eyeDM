@@ -49,9 +49,11 @@ After changing `Cargo.lock`, run `node scripts/third-party-licences.mjs`.
 
 ## The installer
 
-Put the `yt-dlp.exe` named in `scripts/yt-dlp-licence.txt` into a folder `tools`, then run this in Git Bash:
+Put the `yt-dlp.exe` named in `scripts/yt-dlp-licence.txt` into a folder `tools`, then run this in Git Bash (the first line gets
+`aria2c.exe`, for torrents):
 
 ```sh
+bash scripts/get-aria2.sh
 bash scripts/build-release.sh
 ```
 

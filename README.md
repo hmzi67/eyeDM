@@ -4,7 +4,7 @@
 </picture></p>
 <h1 align="center">EyeDM</h1>
 <p align="center"><b>A fast, free download manager for macOS and Windows.</b><br>
-Files in several parts at once, downloads that resume, and videos straight from your browser.</p>
+Files in several parts at once, downloads that resume, videos straight from your browser, and torrents.</p>
 
 <p align="center">
   <a href="#install-on-a-mac"><img src="https://img.shields.io/badge/macOS-14%2B-0b162e?logo=apple&logoColor=white" alt="macOS 14 or later"></a>
@@ -37,6 +37,8 @@ and picks up where it stopped after an interruption. It is a small native progra
   [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 - 🎞️ **Playlists and channels:** pick the videos you want and one quality for all of them.
 - 🔴 **Live recording** of broadcasts. Stop when you like, and the video is kept.
+- 🧲 **Torrents** from magnet links and `.torrent` files, with a choice of files, through
+  [aria2](https://aria2.github.io).
 - 🕸️ **Links on a page:** give the address of a page, filter what it links to, and download what you tick.
 - 📋 **Many links at once:** paste a text, and EyeDM finds the addresses in it.
 - 🔒 **Private:** no account, no analytics, no server of its own. Saved logins are encrypted.
@@ -46,6 +48,8 @@ and picks up where it stopped after an interruption. It is a small native progra
 | Parts, resume, queue, speed limit | ✅ | ✅ |
 | Browser add-on and videos | ✅ | ✅ |
 | Playlists, live recording, links on a page | ✅ | ✅ |
+| Torrents, with a choice of files | ✅ | ✅ |
+| Magnet links and `.torrent` files open in EyeDM | ✅ | – |
 | HTTP, HTTPS and FTP, with Basic and Digest logins | ✅ | ✅ |
 | Schedule | ✅ | ✅ |
 | *Get a new link* for an expired address | ✅ | ✅ |
@@ -107,7 +111,7 @@ brew install yt-dlp ffmpeg
 2. In EyeDM, open **Menu > Options > Browsers** and follow the steps there to add the browser add-on.
 
 The installer is not signed, so Windows may show a "Windows protected your PC" warning. You can compare the file
-with `SHA256SUMS.txt` in the release. It needs 64-bit Windows and has only been tried on Windows 11
+with `SHA256SUMS.txt` in the release. Some antivirus programs also warn about `aria2c.exe`, the part for torrents. It needs 64-bit Windows and has only been tried on Windows 11
 and, by automatic checks, on Windows Server 2025. For videos in
 higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](https://nodejs.org/) helps too.
 
@@ -119,6 +123,8 @@ higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](
 - **A playlist or a page with many links:** on a Mac, choose **Videos of a List** or **Links on a Page** in the File
   menu; on Windows, **Videos of a playlist** or **Links of a page** in the menu.
 - **A live broadcast:** add its address like a video's, and choose **Record**.
+- **Torrents:** paste a magnet link like any address, or choose **Open Torrent File** in the File menu (on Windows,
+  **Torrent file** in the menu). Tick the files you want.
 - **Settings** (<kbd>⌘</kbd><kbd>,</kbd> on a Mac): folder, connections for each file, downloads at once, the speed limit,
   file types for each category, limits for single sites, the proxy, and the theme on a Mac.
 - **An expired link** (on a Mac): right-click the download and choose **Get a New Link**. Start the file again in the
@@ -130,7 +136,9 @@ higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](
 
 ## Limits
 
-- **Torrents** are not supported.
+- **Torrents:** while one downloads, parts of it are also sent to others, at up to 512 KB/s, and they can see your IP
+  address. A proxy does not hide it. Sending stops when the download is complete. Only download what you may share.
+  Torrents of version 2 alone are not supported.
 - **Video:** nothing with DRM, and nothing that needs a login. Only download what you may save.
 - **Live broadcasts:** only HLS streams with picture and sound together and without encryption. Recording starts when you
   press Record, not at the beginning of the broadcast, and cannot be paused.
@@ -153,6 +161,7 @@ flowchart TB
   A --> E[dm-engine]
   E -->|several connections| S[(Web server)]
   E -->|videos| Y[yt-dlp and ffmpeg]
+  E -->|torrents| T[aria2]
 ```
 
 | Folder | Purpose |
@@ -167,7 +176,7 @@ flowchart TB
 | `extension` | The browser add-on, in plain JavaScript |
 
 More to read: [how the browser part works](docs/BROWSER.md), [how videos work](docs/VIDEO.md),
-[tests and pull requests](CONTRIBUTING.md), [security](SECURITY.md).
+[how torrents work](docs/TORRENTS.md), [tests and pull requests](CONTRIBUTING.md), [security](SECURITY.md).
 
 Settings and unfinished downloads are kept in `~/Library/Application Support/EyeDM` on a Mac and in
 `%LOCALAPPDATA%\EyeDM` on Windows, where cookies and logins are encrypted with Windows' own data protection.
@@ -179,7 +188,8 @@ You need [Rust](https://rustup.rs/) and Xcode's command line tools with Swift 6 
 ```sh
 git clone https://github.com/hmzi67/eyeDM.git
 cd eyeDM
-mac/build.sh     # makes dist/EyeDM.app
+scripts/build-aria2.sh   # for torrents, once
+mac/build.sh             # makes dist/EyeDM.app
 mac/install.sh
 ```
 
@@ -203,6 +213,7 @@ EyeDM is based on [Tidepull](https://github.com/SarmadRazaq/tidepull) by SarmadR
 The libraries it uses are listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt)
 (for the Mac: [mac/THIRD-PARTY-LICENSES.txt](mac/THIRD-PARTY-LICENSES.txt)). The Windows installer also carries an
 unchanged `yt-dlp.exe`, a separate program under the GPL version 3 or later; see
-[scripts/yt-dlp-licence.txt](scripts/yt-dlp-licence.txt).
+[scripts/yt-dlp-licence.txt](scripts/yt-dlp-licence.txt). Both apps carry `aria2c`, a separate program under the GPL
+version 2 or later; see [scripts/aria2-licence.txt](scripts/aria2-licence.txt). Its source is attached to each release.
 
-EyeDM is not connected with any other download manager, with yt-dlp, or with the other projects of the same name.
+EyeDM is not connected with any other download manager, with yt-dlp or aria2, or with the other projects of the same name.
