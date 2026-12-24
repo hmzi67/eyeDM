@@ -265,7 +265,7 @@ fn videos_among_many_links() {
     let w = window(&r, BATCH);
     assert_eq!(get(w, 19), "2 of 2 ticked");
     assert!(
-        get(w, 21).starts_with("2 YouTube videos left out"),
+        get(w, 21).starts_with("2 videos left out"),
         "{}",
         get(w, 21)
     );
