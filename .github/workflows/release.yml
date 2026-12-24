@@ -1,0 +1,107 @@
+# Builds the Mac and Windows apps. A tag such as v0.3.0 also publishes them as a release;
+# started by hand, it only leaves the files on the run's page.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag, the app and the add-on have the same version
+        run: |
+          app=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+          [ "$app" = "$(jq -r .version extension/manifest.json)" ]
+          [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "v$app" ]
+
+  mac:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { runner: macos-26, arch: arm64, name: apple-silicon }
+          - { runner: macos-26-intel, arch: x86_64, name: intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      NAME: EyeDM-mac-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked -p dm-api -p dm-engine -p dm-host -p dm-mac
+      - run: mac/build.sh
+      - name: Pack
+        run: |
+          mkdir "$NAME"
+          mv dist/EyeDM.app "$NAME/"
+          cp mac/install.sh "$NAME/"
+          # Unlike the upload, keeps what may be run and what is a link.
+          ditto -c -k --keepParent "$NAME" "$NAME.zip"
+      - name: Check what was packed
+        run: |
+          ditto -x -k "$NAME.zip" unpacked
+          cd "unpacked/$NAME"
+          codesign --verify --strict EyeDM.app
+          for f in EyeDM eyedm-host; do
+            [ "$(lipo -archs "EyeDM.app/Contents/MacOS/$f")" = ${{ matrix.arch }} ]
+          done
+          mkdir -p "$RUNNER_TEMP/home/Library/Application Support/Google/Chrome"
+          HOME="$RUNNER_TEMP/home" ./install.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: ${{ env.NAME }}.zip
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The project is made for this one (CONTRIBUTING.md).
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Get yt-dlp
+        # build-release.sh compares its checksum.
+        run: |
+          version=$(sed -n 's/^Version: *\([0-9.]*\),.*/\1/p' scripts/yt-dlp-licence.txt)
+          mkdir tools
+          curl -fL --retry 3 -o tools/yt-dlp.exe "https://github.com/yt-dlp/yt-dlp/releases/download/$version/yt-dlp.exe"
+      - run: bash scripts/build-release.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: EyeDM-Setup
+          path: dist/EyeDM-Setup.exe
+          if-no-files-found: error
+
+  release:
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Checksums
+        run: cd files && sha256sum -- * | tee SHA256SUMS.txt
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "EyeDM ${GITHUB_REF_NAME#v}" --generate-notes
