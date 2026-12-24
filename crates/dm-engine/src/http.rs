@@ -1,7 +1,7 @@
 //! One HTTP request with our own redirect, credential and error rules, on top of ureq.
 use crate::filename::latin1_or_utf8;
 use crate::headers::*;
-use crate::transport::TcpConnector;
+use crate::transport::{PlainProxyConnector, TcpConnector};
 use crate::util::base64;
 use dm_api::{Credentials, EngineError, SiteCookies};
 use std::io::Read;
@@ -105,10 +105,13 @@ pub fn make_agent(
         )
         .max_idle_connections(0)
         .build();
-    let connector =
-        ().chain(ConnectProxyConnector::default())
-            .chain(TcpConnector { cancel })
-            .chain(TlsConnector::default());
+    let connector = ()
+        .chain(PlainProxyConnector {
+            cancel: cancel.clone(),
+        })
+        .chain(ConnectProxyConnector::default())
+        .chain(TcpConnector { cancel })
+        .chain(TlsConnector::default());
     Ok(Agent::with_parts(
         config,
         connector,
@@ -325,6 +328,16 @@ fn basic_value(c: &Credentials) -> Option<HeaderValue> {
     Some(v)
 }
 
+/// What the proxy gets to see with this very request. With https the tunnel takes care of it, and
+/// inside of that it would reach the site.
+fn proxy_login(proxy: Option<&Proxy>, to: &Url) -> Option<HeaderValue> {
+    let p = proxy.filter(|_| to.scheme() == "http")?;
+    basic_value(&Credentials {
+        user: p.username()?.into(),
+        password: dm_api::Secret(p.password().unwrap_or("").into()),
+    })
+}
+
 /// Some characters that the URL standard leaves alone are refused by the `http` crate.
 fn request_target(u: &Url) -> String {
     let s = u.as_str();
@@ -383,8 +396,15 @@ pub fn send(agent: &Agent, req: &Request) -> Result<Response, HttpError> {
         if let Some(v) = creds.as_ref().and_then(basic_value) {
             b = b.header("Authorization", v);
         }
+        let proxy = agent.config().proxy();
+        if let Some(v) = proxy_login(proxy, &url) {
+            b = b.header("Proxy-Authorization", v);
+        }
         let r = b.call().map_err(map_error)?;
         let status = r.status().as_u16();
+        if status == 407 && proxy.is_some() && url.scheme() == "http" {
+            return Err(HttpError::ProxyAuth);
+        }
         let location = r.headers().get(header::LOCATION);
         if let (301 | 302 | 303 | 307 | 308, Some(l)) = (status, location) {
             let next = latin1_or_utf8(l.as_bytes());
@@ -630,6 +650,21 @@ mod tests {
             assert_eq!(sent(s), None, "{s}");
         }
         assert!(!format!("{b:?}").contains("plain"));
+    }
+
+    #[test]
+    fn proxy_login_stays_out_of_the_tunnel() {
+        let to = |user: Option<&str>, to: &str| {
+            let mut b = Proxy::builder(ProxyProtocol::Http).host("p").port(1);
+            if let Some(user) = user {
+                b = b.username(user).password("p:w");
+            }
+            proxy_login(b.build().ok().as_ref(), &u(to))
+        };
+        assert_eq!(to(Some("u"), "http://h/").unwrap(), "Basic dTpwOnc=");
+        assert_eq!(to(Some("u"), "https://h/"), None);
+        assert_eq!(to(None, "http://h/"), None);
+        assert_eq!(proxy_login(None, &u("http://h/")), None);
     }
 
     #[test]

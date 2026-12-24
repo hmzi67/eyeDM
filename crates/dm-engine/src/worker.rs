@@ -485,8 +485,12 @@ impl Job {
         }
         if let Ok(r) = &r {
             let mut core = lock(&self.shared.core);
-            // Every site is reached through a tunnel, which the proxy opens with a 2xx.
-            if let Some((p, c)) = link.proxy.and_then(|p| Some((p, p.credentials.as_ref()?))) {
+            // For https the proxy has opened a tunnel. Otherwise the answer may be the proxy's own,
+            // and only some of them mean that it has let us through.
+            let s = r.head.status;
+            let through = r.url.scheme() == "https" || s < 400 || matches!(s, 401 | 404);
+            let used = link.proxy.filter(|_| through);
+            if let Some((p, c)) = used.and_then(|p| Some((p, p.credentials.as_ref()?))) {
                 core.accept(&proxy_key(p), c);
             }
             if (200..300).contains(&r.head.status) {

@@ -4,6 +4,8 @@ use common::*;
 use dm_api::*;
 use dm_testserver::{Resource, TestServer};
 
+const MB: u64 = 1 << 20;
+
 fn answer(r: &Rig, prompt: PromptId, value: Credentials) -> usize {
     let from = r.mark();
     let answer = Answer::Credentials {
@@ -208,4 +210,87 @@ fn a_redirect_is_not_acceptance() {
     r.check("a.bin", 1, 400_000);
     assert!(stored(&r).is_empty());
     assert!(other.log().iter().all(|l| l.authorization.is_none()));
+}
+
+/// Whatever a proxy sent on must not have the proxy's login in it.
+fn never_seen(r: &Rig) {
+    let log = r.server.log();
+    assert!(log.iter().all(|l| l.proxy_authorization.is_none()));
+}
+
+/// Many proxies allow CONNECT to port 443 only.
+#[test]
+fn proxy_without_tunnels_for_http() {
+    let r = Rig::new();
+    let proxy = TestServer::start().unwrap();
+    proxy.enable_proxy(Some(("bob".into(), "right".into())));
+    proxy.refuse_tunnels();
+    let mut f = locked(MB, 1);
+    f.throttle = Some(250_000);
+    r.server.set("/f", f);
+    r.server.set("/a", Resource::redirect(302, "/f?x=%20y"));
+    use_proxy(&r, &proxy);
+    let mut a = r.item("/a", "a.bin");
+    a.request.credentials = Some(creds("ann", "right"));
+    let id = r.add(a);
+    let (p, kind) = r.prompt(0, id);
+    assert!(matches!(kind, PromptKind::AuthRequired { proxy: true, .. }));
+    assert!(r.server.log().is_empty());
+    let from = answer(&r, p, creds("bob", "right"));
+    r.complete(from, id);
+    r.check("a.bin", 1, MB);
+    let (whole, tunnels) = proxy.proxied();
+    assert!(whole >= 4 && tunnels == 0, "{whole} {tunnels}");
+    assert!(r.server.log().iter().any(|l| l.path == "/f?x=%20y"));
+    never_seen(&r);
+}
+
+#[test]
+fn https_still_goes_through_a_tunnel() {
+    let r = Rig::new();
+    let proxy = TestServer::start().unwrap();
+    proxy.enable_proxy(Some(("bob".into(), "right".into())));
+    let https = r.server.url("/x").replace("http:", "https:");
+    r.server.set("/a", Resource::redirect(302, https));
+    use_proxy(&r, &proxy);
+    let secret = |value| Command::SetSecret {
+        slot: SecretSlot::Proxy,
+        value,
+    };
+    r.send(secret(Some(creds("bob", "right"))));
+    // The server has no TLS, so this cannot work out.
+    assert!(r.probe(r.item("/a", "").request).is_err());
+    assert_eq!(proxy.proxied(), (1, 1));
+    let log = proxy.log();
+    assert!(log.iter().all(|l| l.proxy_authorization.is_some()));
+    assert_eq!(log[1].method, "CONNECT");
+    never_seen(&r);
+}
+
+/// The proxy cannot reach the site: worth trying again, and no proof of the login.
+#[test]
+fn error_made_by_the_proxy() {
+    let r = Rig::new();
+    let proxy = TestServer::start().unwrap();
+    proxy.enable_proxy(Some(("bob".into(), "right".into())));
+    use_proxy(&r, &proxy);
+    let site = TestServer::start().unwrap();
+    let port = site.port();
+    let mut a = r.item("/a", "a.bin");
+    a.request.url = site.url("/a");
+    drop(site);
+    let id = r.add(a);
+    let (p, _) = r.prompt(0, id);
+    let from = answer(&r, p, creds("bob", "right"));
+    assert_eq!(r.failed(from, id), EngineError::Http { status: 502 });
+    assert!(proxy.log().len() > 2, "tried again");
+    assert!(stored(&r).is_empty());
+    let site = TestServer::on_port(port).unwrap();
+    site.set("/a", Resource::new(5000, 1));
+    let from = r.mark();
+    r.send(Command::Resume(vec![id]));
+    let (p, _) = r.prompt(from, id);
+    let from = answer(&r, p, creds("bob", "right"));
+    r.complete(from, id);
+    assert!(!stored(&r).is_empty());
 }
