@@ -142,7 +142,7 @@ impl Dialog for Batch {
             };
             w.set(
                 LEFT_OUT,
-                &format!("{n} YouTube {what} left out. Add {them} one at a time with Add URL."),
+                &format!("{n} {what} left out. Add {them} one at a time with Add URL."),
             );
         }
         w.check(BY_TYPE, true);
@@ -289,7 +289,7 @@ pub fn open_files(mut files: Vec<File>, how: Show) {
             };
         }
         let t = format!(
-            "These {} addresses are YouTube videos or playlists, and each needs its own choice \
+            "These {} addresses are videos or playlists, and each needs its own choice \
              of quality. Add them with Add URL, or with the EyeDM button on the video's page.",
             videos.len()
         );

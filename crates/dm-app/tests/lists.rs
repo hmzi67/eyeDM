@@ -178,7 +178,7 @@ fn playlists_among_many_links() {
     add(&[list, "https://f.test/1.zip", "https://f.test/2.zip"]);
     let w = window(&r, BATCH);
     says(w, 19, "2 of 2 ticked");
-    says(w, 21, "1 YouTube playlist left out");
+    says(w, 21, "1 playlist left out");
     press(w, IDCANCEL);
     until("end", || windows(&r, BATCH).is_empty().then_some(()));
     add(&[list, list]);
