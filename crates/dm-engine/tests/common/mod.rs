@@ -92,11 +92,23 @@ impl Rig {
         self.dir.path().join("out")
     }
     pub fn open(&self) {
-        let cfg = dm_engine::EngineConfig {
-            data_dir: self.data(),
-            video: self.video.borrow().clone(),
+        let t0 = Instant::now();
+        let e = loop {
+            let cfg = dm_engine::EngineConfig {
+                data_dir: self.data(),
+                video: self.video.borrow().clone(),
+            };
+            match dm_engine::start(cfg, Arc::new(|| {})) {
+                // A program that another test starts just now holds our files for a moment.
+                Err(EngineError::Io(s))
+                    if s.contains("another instance") && t0.elapsed() < Duration::from_secs(1) =>
+                {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                e => break e.unwrap(),
+            }
         };
-        *self.engine.borrow_mut() = Some(dm_engine::start(cfg, Arc::new(|| {})).unwrap());
+        *self.engine.borrow_mut() = Some(e);
     }
     pub fn close(&self) {
         let e = self.engine.borrow_mut().take().unwrap();
