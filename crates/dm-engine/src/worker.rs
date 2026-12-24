@@ -398,7 +398,9 @@ impl Job {
                 core.table.reset(self.seg);
             }
             let r = &core.rec;
-            let overlap = match r.etag.is_some() || r.last_modified.is_some() {
+            // As in `vouched`.
+            let marked = r.etag.as_deref().is_some_and(is_strong_etag);
+            let overlap = match marked || r.last_modified.is_some() {
                 _ if have < OVERLAP => 0,
                 true => OVERLAP,
                 false => have.min(WIDE),
