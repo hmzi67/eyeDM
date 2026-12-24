@@ -225,7 +225,7 @@ pub fn can_resume(s: &Status) -> bool {
 }
 /// Whether it can go on from another address.
 pub fn can_refresh(i: &DownloadInfo) -> bool {
-    i.video.is_none() && !matches!(i.status, Status::Complete | Status::Assembling)
+    i.video.is_none() && !i.torrent && !matches!(i.status, Status::Complete | Status::Assembling)
 }
 /// Whether the likely cause is a link that worked only for a while.
 pub fn expired(e: &EngineError) -> bool {
@@ -343,6 +343,7 @@ pub mod tests {
             downloaded: 0,
             speed_limit: None,
             video: None,
+            torrent: false,
             live: false,
         }
     }

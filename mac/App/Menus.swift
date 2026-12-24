@@ -34,6 +34,7 @@ enum Menus {
             item("Add Download…", #selector(AppDelegate.addDownload), "n", to: d),
             item("Videos of a List…", #selector(AppDelegate.addList), "N", to: d),
             item("Links on a Page…", #selector(AppDelegate.addPage), "L", to: d),
+            item("Open Torrent File…", #selector(AppDelegate.openTorrent), "o", to: d),
             item("Remove Finished from List", #selector(AppDelegate.clearFinished), to: d),
             .separator(),
             item("Schedule…", #selector(AppDelegate.showSchedule), to: d),

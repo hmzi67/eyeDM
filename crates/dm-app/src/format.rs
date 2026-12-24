@@ -97,6 +97,7 @@ pub fn status(i: &DownloadInfo, done: u64) -> String {
         Status::Failed(_) => "Error".into(),
         Status::Queued if done == 0 => "Queued".into(),
         Status::Stopped if done == 0 => "Not started".into(),
+        Status::Connecting if i.torrent => "Looking for others...".into(),
         Status::Connecting => "Connecting...".into(),
         Status::WaitingRetry { .. } => "Waiting to retry".into(),
         Status::WaitingUser => "Needs your answer".into(),
@@ -113,6 +114,7 @@ pub fn status_long(i: &DownloadInfo, now: UnixMs) -> String {
     match &i.status {
         Status::Stopped => "Stopped".into(),
         Status::Queued => "Waiting in the queue".into(),
+        Status::Connecting if i.torrent => "Looking for others who have it...".into(),
         Status::Connecting => "Connecting...".into(),
         Status::Downloading if i.live => "Recording. Stop ends it and keeps the video.".into(),
         Status::Downloading => "Receiving data...".into(),
@@ -188,6 +190,18 @@ pub fn error(e: &EngineError) -> String {
         StateCorrupt => "the saved download data is damaged. Download the file again.".into(),
         ShuttingDown => "the program is closing.".into(),
         Video(e) => video_error(e),
+        Torrent(e) => match e {
+            TorrentError::ToolMissing if cfg!(target_os = "macos") => {
+                "the torrent tool aria2c is missing. Install EyeDM again.".into()
+            }
+            TorrentError::ToolMissing => {
+                "the torrent tool (tools\\aria2c.exe) is missing. A virus scanner may have removed it. Install EyeDM again.".into()
+            }
+            TorrentError::NotATorrent => "this is not a torrent, or it is damaged.".into(),
+            TorrentError::Unsupported => {
+                "this torrent is of a newer kind (version 2) that EyeDM cannot download.".into()
+            }
+        },
     }
 }
 fn video_error(e: &VideoError) -> String {

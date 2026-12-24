@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
@@ -32,10 +33,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             started = true
             model.begin(state)
+            model.open(waiting)
+            waiting = []
         }
     }
 
     private var started = false
+    /// Handed over before the engine ran.
+    private var waiting: [URL] = []
+
+    func application(_: NSApplication, open urls: [URL]) {
+        if started { model.open(urls) } else { waiting += urls }
+    }
 
     private func fail(_ text: String) {
         splash?.close()
@@ -96,6 +105,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func add(_ what: Model.Adding) {
         showMain()
         if model.loaded { (model.adding, model.sheet) = (what, .add) }
+    }
+
+    @objc func openTorrent() {
+        guard model.loaded else { return }
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
+        p.allowedContentTypes = [UTType(filenameExtension: "torrent")].compactMap(\.self)
+        if p.runModal() == .OK { model.open(p.urls) }
     }
 
     @objc func showSchedule() {

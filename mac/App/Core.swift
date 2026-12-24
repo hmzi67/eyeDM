@@ -123,6 +123,12 @@ enum Core {
         var elsewhere: Bool
     }
 
+    /// A file of a torrent.
+    struct Part: Decodable, Sendable {
+        var path, size: String
+        var bytes: Int64
+    }
+
     /// `t` says which one; the rest is there when it belongs to that.
     struct Event: Decodable, Sendable {
         var t: String
@@ -135,6 +141,7 @@ enum Core {
         var ok, auth, exists, update, login, cut, live, recording: Bool?
         var entries: [Entry]?
         var links: [Link]?
+        var parts: [Part]?
         var files: [File]?
         var choices: [Choice]?
         var choice: Int?

@@ -66,7 +66,11 @@ fn main() {
     let tick = script["tick"].as_u64().unwrap_or(20);
     if on("bt-metadata-only") {
         assert!(what.starts_with("magnet:?") && on("bt-save-metadata"));
-        while script["nobody"] == true {
+        // Until it is killed.
+        loop {
+            if script["nobody"] != true {
+                break;
+            }
             say("[#008813 0B/0B CN:0 SD:0 DL:0B]".into());
             sleep(tick);
         }
@@ -162,7 +166,10 @@ fn main() {
                 fs::write(home.join("broken"), "").unwrap();
                 exit(6);
             }
-            while have >= stop_at {
+            loop {
+                if have < stop_at {
+                    break;
+                }
                 say(format!("[#008813 {have}B/{total}B(12%) CN:0 SD:0 DL:0B]"));
                 sleep(tick);
             }

@@ -25,7 +25,13 @@ impl Rig {
             node: Some(dir.join("none")),
         };
         let r = Rig {
-            core: Core::start_with(dir.join("data"), video, Arc::new(|| {})).unwrap(),
+            core: Core::start_with(
+                dir.join("data"),
+                video,
+                Some(dir.join("aria2c")),
+                Arc::new(|| {}),
+            )
+            .unwrap(),
             server: TestServer::start().unwrap(),
             dir,
             rest: RefCell::default(),
@@ -769,4 +775,46 @@ fn files_of_an_ftp_server() {
     r.wait(|v| v["t"] == "row" && v["complete"] == true);
     let size = std::fs::metadata(r.dir.join("out/a b.bin")).unwrap().len();
     assert_eq!(size, 5000);
+}
+
+#[test]
+fn a_torrent_from_a_file_and_a_magnet() {
+    let r = Rig::new("torrent");
+    let file = r.dir.join("x.torrent");
+    let data = "d4:infod5:filesld6:lengthi3e4:pathl1:aeed6:lengthi2000e4:pathl1:beee4:name4:Pack\
+                12:piece lengthi16384e6:pieces0:ee";
+    std::fs::write(&file, data).unwrap();
+    assert!(!r.run(json!({ "c": "openTorrent", "path": r.dir.join("none") })));
+    assert!(r.run(json!({ "c": "openTorrent", "path": file })));
+    let token = r.wait(|v| v["t"] == "torrent")["token"].clone();
+    assert!(r.run(json!({ "c": "probe", "token": token })));
+    let v = r.wait(|v| v["t"] == "opened");
+    assert_eq!((&v["ok"], &v["name"]), (&json!(true), &json!("Pack")));
+    assert_eq!(v["parts"][1]["size"], "1.95 KB");
+
+    // The stand-in "loads" one file.
+    use std::os::unix::fs::PermissionsExt;
+    let exe = r.dir.join("aria2c");
+    let sh = "#!/bin/sh\ncat >/dev/null\nmkdir Pack && printf abc >Pack/a\n";
+    std::fs::write(&exe, sh).unwrap();
+    std::fs::set_permissions(&exe, PermissionsExt::from_mode(0o755)).unwrap();
+    let add = |picked: &[usize]| {
+        r.run(
+            json!({ "c": "addTorrent", "token": token, "picked": picked, "name": "Pack",
+            "dir": r.dir.join("out"), "start": "now" }),
+        )
+    };
+    assert!(!add(&[7]));
+    assert!(add(&[0]));
+    let row = r.wait(|v| v["t"] == "row" && v["complete"] == true);
+    assert_eq!(row["canRefresh"], false);
+    assert_eq!(std::fs::read(r.dir.join("out/Pack/a")).unwrap(), b"abc");
+
+    let magnet = format!("magnet:?xt=urn:btih:{}&tr=http://t.test/a", "ab".repeat(20));
+    let text = format!("{magnet}\n{}", r.server.url("/x.zip"));
+    assert!(!r.run(json!({ "c": "offer", "text": magnet, "kind": "list" })));
+    assert!(r.run(json!({ "c": "offer", "text": text })));
+    r.wait(|v| v["t"] == "torrent");
+    let files = r.wait(|v| v["t"] == "offer")["files"].clone();
+    assert_eq!(files.as_array().unwrap().len(), 1);
 }

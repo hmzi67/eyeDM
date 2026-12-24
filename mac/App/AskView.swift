@@ -18,6 +18,7 @@ struct AskView: View {
                     // Outside, so that it also appears when it follows another list.
                     .id(a.id)
                 case .page(let p): PageView(offer: p) { model.dismiss(a) }.id(a.id)
+                case .torrent(let t): TorrentView(offer: t) { model.dismiss(a) }.id(a.id)
                 case .power(let c): PowerView(countdown: c, model: model)
                 case .prompt(let p): PromptView(prompt: p, model: model) { model.close(a) }.id(a.id)
                 }
@@ -368,6 +369,46 @@ private struct VideoLine: View {
                 Text(verbatim: video.title).lineLimit(1).truncationMode(.tail).help(video.title)
                 Spacer()
                 Text(verbatim: video.length).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+    }
+}
+
+private struct TorrentView: View {
+    @Bindable var offer: TorrentOffer
+    let cancel: () -> Void
+
+    var body: some View {
+        Text(verbatim: offer.name.isEmpty ? "Torrent" : offer.name).font(.headline).lineLimit(2)
+        if !offer.parts.isEmpty {
+            List(offer.parts) { p in
+                Toggle(isOn: $offer.picked[has: p.id]) {
+                    HStack {
+                        Text(verbatim: p.part.path).lineLimit(1).truncationMode(.middle).help(p.part.path)
+                        Spacer()
+                        Text(verbatim: p.part.size).font(.callout).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+                    }
+                }
+            }
+            .accessibilityLabel("Files").well().frame(height: offer.parts.count > 4 ? 220 : 110)
+            PickBar(shown: offer.parts.map(\.id), picked: $offer.picked)
+            Text("Size: \(offer.size)").foregroundStyle(.secondary)
+            Target(name: $offer.name, dir: $offer.dir)
+        }
+        Note(text: offer.note, busy: offer.asking ? "Looking for others who have it. This can take a while…" : nil)
+        Text("While a torrent downloads, parts of it are also sent to others, and they can see your IP address. A proxy does not hide it. Only download what you may share.")
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if offer.parts.isEmpty {
+            HStack {
+                if !offer.asking { Button("Try Again") { offer.probe() } }
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+            }
+        } else {
+            Decide(
+                exists: false, ready: !offer.sending && !offer.picked.isEmpty && !offer.name.isEmpty, cancel: cancel
+            ) { start, _ in
+                offer.add(start)
             }
         }
     }
