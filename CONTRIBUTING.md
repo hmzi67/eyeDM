@@ -57,15 +57,10 @@ bash scripts/build-release.sh
 
 It makes `dist/EyeDM-Setup.exe` and tries it out in a scratch folder.
 
-## A release
+## Releases
 
-Set the version in `Cargo.toml` and `extension/manifest.json`, run `cargo check` so that `Cargo.lock` follows, and push.
-Then:
+Each push to `main` publishes one: `.github/workflows/release.yml` builds the app for both kinds of Mac and the Windows
+installer. Pushes that only change documentation do not. If a build or a test fails, nothing is published.
 
-```sh
-git tag v0.3.0
-git push origin v0.3.0
-```
-
-`.github/workflows/release.yml` builds the app for both kinds of Mac and the Windows installer, and publishes them with
-their checksums. To only try the builds, start it by hand on the repository's *Actions* page.
+For a new version number, change it in `Cargo.toml` and `extension/manifest.json`, and run `cargo check` so that
+`Cargo.lock` follows.
