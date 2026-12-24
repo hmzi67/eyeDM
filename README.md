@@ -6,9 +6,10 @@ EyeDM downloads a file in several parts at once, picks up where it stopped after
 and takes over downloads from Chrome, Edge and Brave. It is a small native program, with no
 Electron and no web view.
 
-![The main window with a list of sample downloads](docs/images/main.png)
+<p align="center"><img src="docs/images/main.png" width="720" alt="The main window on a Mac with sample downloads: two running in eight parts each, one paused, one failed, two done"></p>
 
-On Windows the program is still called Tidepull, its name until now; so are some folders on a Mac.
+The pictures show the Mac app. On Windows the program looks different and is still called Tidepull,
+its name until now; so are some folders on a Mac.
 
 ## Features
 
@@ -22,7 +23,7 @@ On Windows the program is still called Tidepull, its name until now; so are some
 - **Shut down the PC when finished**, with a 60-second countdown you can cancel.
 - **Private:** no account, no analytics, no server of its own.
 
-<p align="center"><img src="docs/images/progress.png" width="600" alt="A download in four parts, 23% done"></p>
+<p align="center"><img src="docs/images/add.png" width="480" alt="The question before a download: its name, size and folder"></p>
 
 ## Install
 
