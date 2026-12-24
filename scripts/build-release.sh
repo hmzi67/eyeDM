@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds dist/EyeDM-Setup.exe and dist/SHA256SUMS.txt. Run in Git Bash; needs cargo and
-# yt-dlp.exe in tools/ (version and checksum: scripts/yt-dlp-licence.txt).
-# Overrides, for trying it out: CARGO_TARGET_DIR, DIST, YTDLP.
+# in tools/ yt-dlp.exe (version and checksum: scripts/yt-dlp-licence.txt) and aria2c.exe
+# (scripts/get-aria2.sh). Overrides, for trying it out: CARGO_TARGET_DIR, DIST, YTDLP, ARIA2C.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(pwd -W 2>/dev/null || pwd)
@@ -16,11 +16,15 @@ icon="$root/assets/eyedm.ico"
 [ -f "$icon" ] || { echo "$icon is missing" >&2; exit 1; }
 [ -f extension/manifest.json ] || { echo "extension/manifest.json is missing" >&2; exit 1; }
 
-# A program of its own that goes along (docs/VIDEO.md); this very file and no other.
+# Programs of their own that go along (docs/VIDEO.md, docs/TORRENTS.md); these very files and no others.
 ytdlp="${YTDLP:-$root/tools/yt-dlp.exe}"
 ytdlp_sha=4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6
 [ -f "$ytdlp" ] || { echo "$ytdlp is missing" >&2; exit 1; }
 grep -q "$ytdlp_sha" scripts/yt-dlp-licence.txt || { echo "scripts/yt-dlp-licence.txt is about another yt-dlp" >&2; exit 1; }
+aria2c="${ARIA2C:-$root/tools/aria2c.exe}"
+aria2c_sha=be2099c214f63a3cb4954b09a0becd6e2e34660b886d4c898d260febfe9d70c2
+[ -f "$aria2c" ] || { echo "$aria2c is missing: run scripts/get-aria2.sh" >&2; exit 1; }
+grep -q "$aria2c_sha" scripts/aria2-licence.txt || { echo "scripts/aria2-licence.txt is about another aria2c" >&2; exit 1; }
 
 echo "== dependencies (CONTRIBUTING.md)"
 tree=$(cargo tree --workspace --locked --target x86_64-pc-windows-gnu -e normal,build,dev --prefix none)
@@ -57,6 +61,12 @@ cp scripts/yt-dlp-licence.txt "$work/files/tools/yt-dlp-licence.txt"
 # The copy is what gets packed, so the copy is checked.
 sha256sum --check --status <<<"$ytdlp_sha *$work/files/tools/yt-dlp.exe" || {
     echo "$ytdlp is not the expected file" >&2
+    exit 1
+}
+cp "$aria2c" "$work/files/tools/aria2c.exe"
+cp scripts/aria2-licence.txt "$work/files/tools/aria2-licence.txt"
+sha256sum --check --status <<<"$aria2c_sha *$work/files/tools/aria2c.exe" || {
+    echo "$aria2c is not the expected file" >&2
     exit 1
 }
 

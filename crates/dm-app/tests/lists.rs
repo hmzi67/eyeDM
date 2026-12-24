@@ -269,3 +269,49 @@ fn a_live_recording_is_ended_and_kept() {
     press(window(&r, "Stop"), IDYES);
     window(&r, "Download complete");
 }
+
+#[test]
+fn a_torrent_from_its_magnet_link() {
+    const TORRENT: &str = "Download a torrent";
+    const MESSAGE: i32 = 12;
+    const RETRY: i32 = 13;
+    const NONE: i32 = 15;
+    const COUNT: i32 = 16;
+    const FOLDER: i32 = 17;
+    let r = rig();
+    let add = |link: &str| {
+        let a = open(&r, 1001, "Add a link");
+        set(a, URL, link);
+        until("button", || on(a, IDOK).then_some(()));
+        press(a, IDOK);
+        let w = window(&r, TORRENT);
+        until("end", || windows(&r, "Add a link").is_empty().then_some(()));
+        w
+    };
+    let closed = || until("end", || windows(&r, TORRENT).is_empty().then_some(()));
+    // Looked for as long as the window is open.
+    let w = add("magnet:?xt=urn:btih:nobody");
+    says(w, MESSAGE, "Looking for others");
+    assert!(!on(w, IDOK) && !shown(item(w, RETRY)));
+    press(w, IDCANCEL);
+    closed();
+    let w = add("magnet:?xt=urn:btih:broken");
+    says(w, MESSAGE, "This is not a torrent");
+    until("again", || on(w, RETRY).then_some(()));
+    press(w, IDCANCEL);
+    closed();
+
+    let w = add("magnet:?xt=urn:btih:1&dn=x");
+    says(w, COUNT, "3 of 3 ticked, 850");
+    assert_eq!(get(w, 10), "Harbour film");
+    assert!(get(w, FOLDER).ends_with("Video"));
+    press(w, NONE);
+    says(w, COUNT, "0 of 3 ticked");
+    until("no button", || (!on(w, IDOK)).then_some(()));
+    press(w, 14);
+    says(w, COUNT, "3 of 3 ticked");
+    press(w, IDOK);
+    closed();
+    until("row", || (rows(&r) == 14).then_some(()));
+    window(&r, "Harbour film");
+}

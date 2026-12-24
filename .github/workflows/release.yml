@@ -42,6 +42,15 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --locked --no-fail-fast -p dm-api -p dm-engine -p dm-host -p dm-mac
+      - uses: actions/cache@v5
+        id: aria2
+        with:
+          path: tools
+          key: aria2-${{ matrix.arch }}-${{ hashFiles('scripts/build-aria2.sh') }}
+      - if: steps.aria2.outputs.cache-hit != 'true'
+        run: scripts/build-aria2.sh
+      - name: A real torrent, on this computer only
+        run: EYEDM_ARIA2C="$PWD/tools/aria2c" cargo test --locked -p dm-engine --test torrent -- --ignored
       - run: mac/build.sh
       - name: Pack
         run: |
@@ -55,15 +64,23 @@ jobs:
           ditto -x -k "$NAME.zip" unpacked
           cd "unpacked/$NAME"
           codesign --verify --strict EyeDM.app
-          for f in EyeDM eyedm-host; do
+          for f in EyeDM eyedm-host aria2c; do
             [ "$(lipo -archs "EyeDM.app/Contents/MacOS/$f")" = ${{ matrix.arch }} ]
           done
+          EyeDM.app/Contents/MacOS/aria2c --version | grep '^aria2 version'
           mkdir -p "$RUNNER_TEMP/home/Library/Application Support/Google/Chrome"
           HOME="$RUNNER_TEMP/home" ./install.sh
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.NAME }}
           path: ${{ env.NAME }}.zip
+          if-no-files-found: error
+      # Its licence wants the source to be offered beside the program.
+      - if: matrix.arch == 'arm64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: aria2-source
+          path: tools/aria2-*.tar.xz
           if-no-files-found: error
 
   windows:
@@ -85,6 +102,7 @@ jobs:
           version=$(sed -n 's/^Version: *\([0-9.]*\),.*/\1/p' scripts/yt-dlp-licence.txt)
           mkdir tools
           curl -fL --retry 3 -o tools/yt-dlp.exe "https://github.com/yt-dlp/yt-dlp/releases/download/$version/yt-dlp.exe"
+      - run: bash scripts/get-aria2.sh
       - run: bash scripts/build-release.sh
       - uses: actions/upload-artifact@v7
         with:
@@ -107,6 +125,12 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
       - run: cargo test --locked --no-fail-fast ${{ matrix.crates }}
+      - name: A real torrent, on this computer only
+        if: matrix.crates != '-p dm-setup'
+        shell: bash
+        run: |
+          bash scripts/get-aria2.sh
+          EYEDM_ARIA2C="$(pwd -W)/tools/aria2c.exe" cargo test --locked -p dm-engine --test torrent -- --ignored
 
   release:
     needs: [mac, windows, windows-tests]

@@ -48,13 +48,13 @@ struct AddView: View {
 
     private var hint: String {
         switch model.adding {
-        case .files: "Paste one address, or a text with several."
+        case .files: "Paste one address or magnet link, or a text with several."
         case .list: "Paste the address of a playlist or channel, and choose from its videos."
         case .page: "Paste the address of a web page, and choose from what it links to."
         }
     }
 
     private var problem: String {
-        model.adding == .files ? "There is no http, https or ftp address in it." : "Enter one http or https address."
+        model.adding == .files ? "There is no http, https, ftp or magnet address in it." : "Enter one http or https address."
     }
 }

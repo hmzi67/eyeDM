@@ -88,6 +88,7 @@ pub struct Sim {
     video_probes: Vec<(UnixMs, RequestId, Result<VideoInfo, EngineError>)>,
     lists: Vec<(UnixMs, RequestId, Result<VideoList, EngineError>)>,
     pages: Vec<(UnixMs, RequestId, Result<PageLinks, EngineError>)>,
+    torrents: Vec<(UnixMs, RequestId, Result<TorrentInfo, EngineError>)>,
     /// Version of the pretended yt-dlp, and when an update that was asked for is there.
     tool: &'static str,
     updates: Vec<(UnixMs, RequestId)>,
@@ -209,6 +210,7 @@ impl Sim {
             video_probes: vec![],
             lists: vec![],
             pages: vec![],
+            torrents: vec![],
             tool: "2026.12.12",
             updates: vec![],
             prompts: BTreeMap::new(),
@@ -373,6 +375,7 @@ impl Sim {
                     speed_limit: None,
                     status,
                     video: path.starts_with("watch/").then(|| "1080p MP4".into()),
+                    torrent: false,
                     live: false,
                 },
                 scenario: scenario(&url),
@@ -487,6 +490,10 @@ impl Sim {
         while let Some(n) = self.lists.iter().position(|p| p.0 <= now) {
             let (_, req, result) = self.lists.remove(n);
             self.events.push(Event::VideoListProbed { req, result });
+        }
+        while let Some(n) = self.torrents.iter().position(|p| p.0 <= now) {
+            let (_, req, result) = self.torrents.remove(n);
+            self.events.push(Event::TorrentProbed { req, result });
         }
         while let Some(n) = self.pages.iter().position(|p| p.0 <= now) {
             let (_, req, result) = self.pages.remove(n);
@@ -735,6 +742,7 @@ impl Sim {
                 self.video_probes.retain(|p| p.1 != r);
                 self.lists.retain(|p| p.1 != r);
                 self.pages.retain(|p| p.1 != r);
+                self.torrents.retain(|p| p.1 != r);
             }
             Command::ProbeVideoList { req, page } => {
                 let r = match video_problem(&page.url, self.tool) {
@@ -746,6 +754,24 @@ impl Sim {
             Command::AddVideoList { req, list } => {
                 let result = self.add_list(list);
                 self.events.push(Event::VideoListAdded { req, result });
+            }
+            Command::ProbeTorrent { req, source } => {
+                let (text, wait) = match &source {
+                    TorrentSource::Magnet(m) => (m.clone(), 1500),
+                    TorrentSource::File(b) => (String::from_utf8_lossy(b).into_owned(), 100),
+                };
+                let r = match text.contains("broken") {
+                    true => Err(EngineError::Torrent(TorrentError::NotATorrent)),
+                    false => Ok(self.torrent(&text)),
+                };
+                // Of one that nobody has, nothing is ever heard.
+                if !text.contains("nobody") {
+                    self.torrents.push((self.now + wait, req, r));
+                }
+            }
+            Command::AddTorrent { req, item } => {
+                let result = self.add_torrent(item);
+                self.events.push(Event::AddDone { req, result });
             }
             Command::ReadPage { req, request } => {
                 let r = match scenario(&request.url) {
@@ -1038,6 +1064,57 @@ impl Sim {
         }
         Ok(ids)
     }
+    fn torrent(&self, url: &str) -> TorrentInfo {
+        let files = [
+            ("Harbour film (1080p).mkv", 734_003_200),
+            ("Subtitles/english.srt", 48_200),
+            ("Extras/Making of.mkv", 157_286_400),
+        ];
+        let files = files.into_iter().enumerate();
+        TorrentInfo {
+            name: "Harbour film".into(),
+            url: format!("magnet:?xt=urn:btih:{:040x}", fake_size(url).unwrap_or(0)),
+            files: files
+                .map(|(n, (path, size))| TorrentFile {
+                    number: n as u32 + 1,
+                    path: path.into(),
+                    size,
+                })
+                .collect(),
+            data: url.into(),
+            category: Category::Video,
+            suggested_dir: self.dir_for(Category::Video),
+        }
+    }
+    fn add_torrent(&mut self, t: AddTorrent) -> Result<DownloadId, EngineError> {
+        if t.dir.to_string_lossy().contains("refuse") {
+            return Err(EngineError::AccessDenied);
+        }
+        let info = self.torrent(&String::from_utf8_lossy(&t.data));
+        let size = info.files.iter().filter(|f| t.files.contains(&f.number));
+        let size = size.map(|f| f.size).sum();
+        let a = AddDownload {
+            request: RequestSpec {
+                url: "https://torrent.test/".into(),
+                ..Default::default()
+            },
+            dir: t.dir,
+            file_name: t.file_name,
+            category: t.category,
+            description: t.description,
+            start: t.start,
+            on_existing: OnExisting::AutoRename,
+            max_connections: Some(1),
+            speed_limit: None,
+        };
+        let id = self.put(a, None)?;
+        self.edit(id, |i| {
+            i.info.url = info.url;
+            i.info.torrent = true;
+            i.info.size = Some(size);
+        });
+        Ok(id)
+    }
     fn page_links(&self, url: &str) -> PageLinks {
         let cut = url.contains("long");
         let site = urls::origin(url);
@@ -1220,6 +1297,7 @@ impl Sim {
             url: a.request.url,
             referer: a.request.referer,
             video: video.map(|c| c.label),
+            torrent: false,
             live,
         };
         let scenario = match scenario(&info.url) {
@@ -1260,7 +1338,7 @@ impl Sim {
     }
     pub fn details(&self, id: DownloadId) -> Option<Details> {
         let i = self.items.get(&id)?;
-        if i.info.video.is_some() {
+        if i.info.video.is_some() || i.info.torrent {
             return Some(Details {
                 progress: self.progress(id)?,
                 segments: vec![],

@@ -10,6 +10,7 @@ fn main() {
     let cfg = dm_engine::EngineConfig {
         data_dir: root.join("data"),
         video: Default::default(),
+        aria2c: None,
     };
     let e = dm_engine::start(cfg, Arc::new(|| {})).expect("start");
     let item = AddDownload {

@@ -186,6 +186,57 @@ final class ListOffer: Identifiable {
     func refused(_ e: Core.Event) { (sending, note) = (false, e.note ?? "") }
 }
 
+/// The files of a torrent, of which the user picks.
+@MainActor @Observable
+final class TorrentOffer: Identifiable {
+    struct Part: Identifiable {
+        /// Its place in the torrent.
+        let id: Int
+        let part: Core.Part
+    }
+
+    let id: UInt64
+    var name = ""
+    var dir = ""
+    private(set) var parts: [Part] = []
+    var picked: Set<Int> = []
+    var note = ""
+    var asking = false
+    var sending = false
+
+    init(_ e: Core.Event) { id = e.token ?? 0 }
+
+    /// Of those that are ticked.
+    var size: String {
+        let sum = parts.reduce(Int64(0)) { picked.contains($1.id) ? $0 + $1.part.bytes : $0 }
+        return ByteCountFormatter.string(fromByteCount: sum, countStyle: .binary)
+    }
+
+    func probe() {
+        asking = true
+        note = ""
+        Core.run("probe", ["token": id, "login": nil])
+    }
+
+    func add(_ start: String) {
+        note = ""
+        sending = Core.run("addTorrent", [
+            "token": id, "picked": picked.sorted(), "name": name, "dir": dir, "start": start,
+        ])
+    }
+
+    func answered(_ e: Core.Event) {
+        asking = false
+        note = e.note ?? ""
+        guard e.ok == true else { return }
+        (name, dir) = (e.name ?? "", e.dir ?? "")
+        parts = (e.parts ?? []).enumerated().map { Part(id: $0, part: $1) }
+        picked = Set(parts.indices)
+    }
+
+    func refused(_ e: Core.Event) { (sending, note) = (false, e.note ?? "") }
+}
+
 /// The links of a page. Those the user picks become files to ask about.
 @MainActor @Observable
 final class PageOffer: Identifiable {
@@ -269,6 +320,7 @@ enum Ask {
     case video(VideoOffer)
     case list(ListOffer)
     case page(PageOffer)
+    case torrent(TorrentOffer)
     case prompt(Prompt)
     case power(Countdown)
 
@@ -279,6 +331,7 @@ enum Ask {
         case .video(let v): "file \(v.id)"
         case .list(let l): "file \(l.id)"
         case .page(let p): "file \(p.id)"
+        case .torrent(let t): "file \(t.id)"
         case .prompt(let p): "prompt \(p.id)"
         case .power: "power"
         }

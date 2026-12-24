@@ -5,7 +5,7 @@ use crate::urls::{self, login_problem};
 use crate::win32::dialog::{self, Dialog, Show};
 use crate::win32::template::Template;
 use crate::win32::*;
-use dm_api::{Credentials, Secret};
+use dm_api::{Credentials, Secret, TorrentSource};
 use std::cell::RefCell;
 use std::rc::Rc;
 use windows_sys::Win32::UI::Controls::EM_GETMODIFY;
@@ -28,7 +28,11 @@ fn fill(w: Wnd, url: &str) {
 }
 pub fn template() -> Template {
     Template::new("Add a link", 320, 122)
-        .label(-1, "&Address of the file or video", (14, 12, 292, 9))
+        .label(
+            -1,
+            "&Address of the file, video or torrent",
+            (14, 12, 292, 9),
+        )
         .edit(10, 0, (14, 23, 292, 14))
         .check(11, "&Use a login for this site", (14, 44, 292, 10))
         .label(-1, "&Name", (14, 60, 100, 9))
@@ -65,8 +69,12 @@ impl Dialog for AddUrl {
                 }
             }
             IDOK => {
+                if let Some(m) = urls::magnet(&w.get(10)) {
+                    dialog::end(w, 1);
+                    return super::torrent::open(TorrentSource::Magnet(m), Show::Front);
+                }
                 let Some(u) = urls::parse_typed(&w.get(10)) else {
-                    let t = "This is not an http, https or ftp address. Check it and try again.";
+                    let t = "This is not an http, https, ftp or magnet address. Check it and try again.";
                     message_box(w, "Add a link", t, BoxKind::Error);
                     w.item(10).focus();
                     w.select_all(10);
@@ -96,7 +104,8 @@ pub fn open(url: Option<String>) {
         if a.no_clipboard {
             return None;
         }
-        urls::single(&clipboard::get_text(a.hidden)?)
+        let t = clipboard::get_text(a.hidden)?;
+        urls::magnet(&t).or_else(|| urls::single(&t))
     });
     if let (Some(w), Some(u)) = (a.window(Key::AddUrl), &url) {
         fill(w, u);

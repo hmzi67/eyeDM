@@ -86,9 +86,14 @@ final class Model {
             let p = PageOffer(e)
             p.probe()
             asks.append(.page(p))
+        case "torrent":
+            let t = TorrentOffer(e)
+            t.probe()
+            asks.append(.torrent(t))
         case "probed": file(e.token)?.answered(e)
         case "looked": video(e.token)?.answered(e)
         case "listed": list(e.token)?.answered(e)
+        case "opened": torrent(e.token)?.answered(e)
         case "read":
             for case .page(let p) in asks where p.id == e.token { p.answered(e) }
         case "added": decided(e.token)
@@ -96,6 +101,7 @@ final class Model {
             file(e.token)?.refused(e)
             video(e.token)?.refused(e)
             list(e.token)?.refused(e)
+            torrent(e.token)?.refused(e)
         case "prompt":
             asks.append(.prompt(Prompt(
                 id: e.prompt ?? 0, name: e.name ?? "", title: e.title ?? "", text: e.text ?? "",
@@ -137,6 +143,11 @@ final class Model {
         return nil
     }
 
+    private func torrent(_ token: UInt64?) -> TorrentOffer? {
+        for case .torrent(let t) in asks where t.id == token { return t }
+        return nil
+    }
+
     private func decided(_ token: UInt64?) {
         asks = asks.compactMap {
             switch $0 {
@@ -146,6 +157,7 @@ final class Model {
             case .video(let v): return v.id == token ? nil : $0
             case .list(let l): return l.id == token ? nil : $0
             case .page(let p): return p.id == token ? nil : $0
+            case .torrent(let t): return t.id == token ? nil : $0
             case .prompt, .power: return $0
             }
         }
@@ -159,6 +171,7 @@ final class Model {
         case .video(let v): Core.run("dismiss", ["tokens": [v.id]])
         case .list(let l): Core.run("dismiss", ["tokens": [l.id]])
         case .page(let p): Core.run("dismiss", ["tokens": [p.id]])
+        case .torrent(let t): Core.run("dismiss", ["tokens": [t.id]])
         case .prompt(let p): p.answer(restart: false)
         case .power: return shutDownWhenDone(false)
         }
@@ -182,6 +195,16 @@ final class Model {
     func renew(_ r: Row, _ link: String) {
         renewing = Core.run("refresh", ["id": r.id, "url": link])
         renewNote = renewing ? "" : "This is not an http, https or ftp address."
+    }
+
+    /// `.torrent` files and magnet addresses, chosen here or handed over by another program.
+    func open(_ urls: [URL]) {
+        for u in urls {
+            let ok = u.isFileURL
+                ? Core.run("openTorrent", ["path": u.path(percentEncoded: false)])
+                : Core.run("offer", ["text": u.absoluteString, "kind": "files"])
+            if !ok { problem = "“\(u.isFileURL ? u.lastPathComponent : "This address")” could not be opened." }
+        }
     }
 
     // MARK: Shutting down

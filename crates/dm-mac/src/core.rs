@@ -56,6 +56,17 @@ enum Do {
         dir: PathBuf,
         start: Start,
     },
+    /// A file the user has chosen.
+    OpenTorrent {
+        path: PathBuf,
+    },
+    AddTorrent {
+        token: u64,
+        picked: Vec<usize>,
+        name: String,
+        dir: PathBuf,
+        start: Start,
+    },
     /// The picked links of a page become offers like any other.
     TakeLinks {
         token: u64,
@@ -197,6 +208,10 @@ enum What {
     Page {
         request: RequestSpec,
         info: Option<PageLinks>,
+    },
+    Torrent {
+        source: TorrentSource,
+        info: Option<TorrentInfo>,
     },
 }
 struct Offer {
@@ -428,6 +443,11 @@ impl Inner {
         self.out
             .push(json!({ "t": "video", "token": token, "url": url, "title": title }));
     }
+    fn offer_torrent(&mut self, source: TorrentSource) {
+        let what = What::Torrent { source, info: None };
+        let token = self.offer(what, false);
+        self.out.push(json!({ "t": "torrent", "token": token }));
+    }
     /// With `info` nobody has to be asked what is in it.
     fn offer_list(&mut self, page: VideoPage, info: Option<VideoList>, browser: bool) {
         let url = page.url.clone();
@@ -460,6 +480,7 @@ impl Inner {
             // A recording cannot go on either, but what there is of it is kept.
             "lossy": !i.live && !model::lost_by_stopping(std::iter::once(i)).is_empty(),
             "live": i.live,
+            "torrent": i.torrent,
             "recording": is_recording(i),
         });
         if let (Value::Object(v), Value::Object(more)) = (&mut v, more) {
@@ -552,6 +573,13 @@ impl Inner {
             },
             Event::VideoListProbed { req, result } => match self.asked.remove(&req) {
                 Some(Asked::Probe(token)) => match self.listed(token, result) {
+                    Some(v) => v,
+                    None => return,
+                },
+                _ => return,
+            },
+            Event::TorrentProbed { req, result } => match self.asked.remove(&req) {
+                Some(Asked::Probe(token)) => match self.opened(token, result) {
                     Some(v) => v,
                     None => return,
                 },
@@ -709,6 +737,26 @@ impl Inner {
         v["token"] = token.into();
         Some(v)
     }
+    fn opened(&mut self, token: u64, r: Result<TorrentInfo, EngineError>) -> Option<Value> {
+        let o = self.offers.get_mut(&token).filter(|o| !o.sent)?;
+        o.probe = None;
+        let What::Torrent { info, .. } = &mut o.what else {
+            return None;
+        };
+        Some(match r {
+            Ok(i) => {
+                let files = i.files.iter().map(|f| {
+                    json!({ "path": plain(&f.path), "bytes": f.size, "size": format::size(f.size) })
+                });
+                let files: Vec<_> = files.collect();
+                let v = json!({ "t": "opened", "token": token, "ok": true, "name": i.name,
+                    "dir": i.suggested_dir, "parts": files });
+                *info = Some(i);
+                v
+            }
+            Err(e) => json!({ "t": "opened", "token": token, "ok": false, "note": say(&e) }),
+        })
+    }
     fn read(&mut self, token: u64, r: Result<PageLinks, EngineError>) -> Option<Value> {
         let o = self.offers.get_mut(&token).filter(|o| !o.sent)?;
         o.probe = None;
@@ -828,16 +876,18 @@ fn chunks(d: &Details) -> Vec<[f64; 4]> {
 
 impl Core {
     pub fn start(data_dir: PathBuf, wake: Waker) -> Result<Arc<Core>, String> {
-        Core::start_with(data_dir, Default::default(), wake)
+        Core::start_with(data_dir, Default::default(), None, wake)
     }
     fn start_with(
         data_dir: PathBuf,
         video: dm_engine::VideoTools,
+        aria2c: Option<PathBuf>,
         wake: Waker,
     ) -> Result<Arc<Core>, String> {
         let cfg = dm_engine::EngineConfig {
             data_dir: data_dir.clone(),
             video,
+            aria2c,
         };
         let engine = dm_engine::start(cfg, wake.clone()).map_err(|e| say(&e))?;
         let mut s = engine.initial_state();
@@ -999,6 +1049,14 @@ impl Core {
                 dir,
                 start,
             } => return self.add_list(token, &picked, quality, dir, start),
+            Do::OpenTorrent { path } => return self.open_torrent(&path),
+            Do::AddTorrent {
+                token,
+                picked,
+                name,
+                dir,
+                start,
+            } => return self.add_torrent(token, &picked, name, dir, start),
             Do::TakeLinks { token, picked } => return self.take_links(token, &picked),
             Do::Resume { ids: v } => Command::Resume(ids(v)),
             Do::Stop { ids: v } => Command::Stop(ids(v)),
@@ -1095,7 +1153,22 @@ impl Core {
     }
     /// False: there is no address in it, or not the one of a page if that is wanted.
     fn typed(&self, text: &str, kind: Kind) -> bool {
-        let found = addresses(text);
+        let mut magnets = urls::magnets(text);
+        magnets.truncate(MAX_WAITING);
+        // Without them, or the parts of one would be taken for addresses.
+        let rest = magnets
+            .iter()
+            .fold(text.to_string(), |t, m| t.replace(m.as_str(), " "));
+        let found = addresses(&rest);
+        if matches!(kind, Kind::Files) && !magnets.is_empty() {
+            for m in magnets {
+                self.lock().offer_torrent(TorrentSource::Magnet(m));
+            }
+            (self.wake)();
+            if found.is_empty() {
+                return true;
+            }
+        }
         if found.is_empty() {
             return false;
         }
@@ -1176,6 +1249,10 @@ impl Core {
                 let request = request.clone();
                 Command::ReadPage { req: r, request }
             }
+            What::Torrent { source, .. } => Command::ProbeTorrent {
+                req: r,
+                source: source.clone(),
+            },
         };
         n.asked.insert(r, Asked::Probe(token));
         if let Some(old) = old {
@@ -1241,7 +1318,7 @@ impl Core {
                     },
                 }
             }
-            What::List { .. } | What::Page { .. } => return false,
+            What::List { .. } | What::Page { .. } | What::Torrent { .. } => return false,
         };
         self.hand_in(&mut n, token, req, c);
         if matches!(start, Start::Queue) {
@@ -1291,6 +1368,55 @@ impl Core {
         };
         let req = RequestId(n.number());
         self.hand_in(&mut n, token, req, Command::AddVideoList { req, list });
+        true
+    }
+    /// False: it could not be read, or is too large for one.
+    fn open_torrent(&self, path: &Path) -> bool {
+        const MAX: u64 = 16 << 20;
+        let read = || {
+            use std::io::Read;
+            let mut b = vec![];
+            let f = std::fs::File::open(path)?;
+            f.take(MAX + 1).read_to_end(&mut b).map(|_| b)
+        };
+        let Some(data) = read().ok().filter(|b| b.len() as u64 <= MAX) else {
+            return false;
+        };
+        self.lock().offer_torrent(TorrentSource::File(data));
+        (self.wake)();
+        true
+    }
+    fn add_torrent(
+        &self,
+        token: u64,
+        picked: &[usize],
+        name: String,
+        dir: PathBuf,
+        start: Start,
+    ) -> bool {
+        let mut n = self.lock();
+        let what = n.offers.get(&token).filter(|o| !o.sent).map(|o| &o.what);
+        let Some(What::Torrent { info: Some(i), .. }) = what else {
+            return false;
+        };
+        let files = picked.iter().map(|p| i.files.get(*p).map(|f| f.number));
+        let Some(files) = files.collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        let item = AddTorrent {
+            data: i.data.clone(),
+            files,
+            dir,
+            file_name: name,
+            category: i.category,
+            description: String::new(),
+            start: start.mode(),
+        };
+        let req = RequestId(n.number());
+        self.hand_in(&mut n, token, req, Command::AddTorrent { req, item });
+        if matches!(start, Start::Queue) {
+            self.send(Command::StartQueue(MAIN_QUEUE));
+        }
         true
     }
     /// False: they are too many.

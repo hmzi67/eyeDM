@@ -5,7 +5,7 @@ use crate::win32::dialog::{self, Dialog, Show};
 use crate::win32::gdi::Icon;
 use crate::win32::template::Template;
 use crate::win32::*;
-use crate::{format, model, urls};
+use crate::{format, model};
 use dm_api::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -60,7 +60,7 @@ impl Dialog for Properties {
         let Some(i) = app().download(self.id) else {
             return;
         };
-        let ic = shell::type_icon(&format!("x.{}", urls::extension(&i.file_name)), true);
+        let ic = shell::type_icon(&format!("x.{}", model::icon_key(&i)), true);
         set_icon(w, 10, &ic);
         self.icon.replace(Some(ic));
         w.set(12, &i.url);

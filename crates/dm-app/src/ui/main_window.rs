@@ -3,12 +3,12 @@
 //! keyboard and screen readers work as usual.
 use super::{batch, prompts, small, tray};
 use crate::app::{app, App};
+use crate::format;
 use crate::icons::{self, Art};
 use crate::model::{self, Caps, Filter, Mood, Scope, SortBy};
 use crate::win32::gdi::{self, Icon, ImageList};
 use crate::win32::theme::{self, Face};
 use crate::win32::{listview as lv, *};
-use crate::{format, urls};
 use dm_api::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -29,6 +29,7 @@ pub mod cmd {
     pub const PASTE: u16 = 1006;
     pub const VIDEO_LIST: u16 = 1007;
     pub const PAGE_LINKS: u16 = 1008;
+    pub const TORRENT: u16 = 1009;
     pub const STOP: u16 = 1010;
     pub const REMOVE: u16 = 1011;
     pub const RESUME: u16 = 1012;
@@ -363,6 +364,7 @@ fn main_menu(start: Vec<M>, stop: Vec<M>, pause: &str) -> Vec<M> {
         c(cmd::BATCH, "New downloads from the clip&board...\tCtrl+B"),
         c(cmd::VIDEO_LIST, "Videos of a pla&ylist..."),
         c(cmd::PAGE_LINKS, "Links of a pa&ge..."),
+        c(cmd::TORRENT, "To&rrent file..."),
         Sub(
             "&Lists of addresses".into(),
             vec![
@@ -664,10 +666,11 @@ pub fn command(id: u16) {
                 clipboard::get_text(w)
             }
             .unwrap_or_default();
-            match urls::extract(&t).as_slice() {
+            let (_, v) = super::torrent::take_magnets(&t);
+            match v.as_slice() {
                 [] => {}
                 [one] => super::add_url::open(Some(one.clone())),
-                _ => batch::open(urls::extract(&t)),
+                _ => batch::open(v),
             }
         }
         cmd::BATCH => {
@@ -677,11 +680,12 @@ pub fn command(id: u16) {
                 clipboard::get_text(w)
             }
             .unwrap_or_default();
-            let v = urls::extract(&t);
-            if v.is_empty() {
+            let (magnets, v) = super::torrent::take_magnets(&t);
+            if v.is_empty() && magnets {
+            } else if v.is_empty() {
                 small::notice(
                     "No addresses found",
-                    "The clipboard has no http, https or ftp addresses.\n\n\
+                    "The clipboard has no http, https, ftp or magnet addresses.\n\n\
                      Copy some text that contains links, then choose this command again.",
                 );
             } else {
@@ -690,6 +694,7 @@ pub fn command(id: u16) {
         }
         cmd::VIDEO_LIST => super::video_list::open("", dialog::Show::Front),
         cmd::PAGE_LINKS => super::page_links::open(),
+        cmd::TORRENT => super::torrent::choose(w),
         cmd::EXPORT => export(w),
         cmd::IMPORT => import(w),
         cmd::EXIT => tray::quit(),
@@ -902,11 +907,12 @@ fn import(w: Wnd) {
     } else {
         std::fs::read(&p).map_err(|e| e.to_string())
     };
-    match read.map(|b| urls::extract(&String::from_utf8_lossy(&b))) {
-        Ok(v) if !v.is_empty() => batch::open(v),
+    match read.map(|b| super::torrent::take_magnets(&String::from_utf8_lossy(&b))) {
+        Ok((_, v)) if !v.is_empty() => batch::open(v),
+        Ok((true, _)) => {}
         Ok(_) => small::notice(
             "No addresses found",
-            "The file has no http, https or ftp addresses.",
+            "The file has no http, https, ftp or magnet addresses.",
         ),
         Err(e) => small::notice("The file could not be read", &e),
     }
@@ -1559,7 +1565,7 @@ unsafe fn draw_row(lp: isize) -> isize {
     }
     let px = s(32);
     let y = r.top + (r.bottom - r.top - px) / 2;
-    me.file_icon(dc, &v.name, s(20), y, px);
+    me.file_icon(dc, v.icon, s(20), y, px);
 
     let (left, right) = (s(64), r.right - s(22));
     let ink = match v.mood {
@@ -1667,8 +1673,7 @@ impl Main {
             Some(model::row(i, r, name.map(|q| q.name.as_str())))
         })
     }
-    fn file_icon(&self, dc: HDC, name: &str, x: i32, y: i32, px: i32) {
-        let ext = urls::extension(name);
+    fn file_icon(&self, dc: HDC, ext: String, x: i32, y: i32, px: i32) {
         let mut v = self.file_icons.borrow_mut();
         let i = v
             .entry(ext)

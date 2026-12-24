@@ -18,6 +18,7 @@ pub enum Reply {
     VideoList(Result<VideoList, EngineError>),
     VideoListAdded(Result<Vec<DownloadId>, EngineError>),
     Page(Result<PageLinks, EngineError>),
+    Torrent(Result<TorrentInfo, EngineError>),
     /// Version of the updated tool.
     Tool(Result<String, EngineError>),
 }
@@ -39,6 +40,8 @@ pub enum Key {
     /// By the address of the playlist; one without an address asks for it.
     VideoList(u64),
     PageLinks,
+    /// By what it was opened from.
+    Torrent(u64),
 }
 
 pub struct App {
@@ -263,6 +266,7 @@ impl App {
             Event::VideoListProbed { req, result } => self.reply(req, Reply::VideoList(result)),
             Event::VideoListAdded { req, result } => self.reply(req, Reply::VideoListAdded(result)),
             Event::PageRead { req, result } => self.reply(req, Reply::Page(result)),
+            Event::TorrentProbed { req, result } => self.reply(req, Reply::Torrent(result)),
             Event::VideoToolUpdated { req, result } => self.reply(req, Reply::Tool(result)),
             Event::Changed(i) => {
                 if !crate::model::is_active(&i.status) {

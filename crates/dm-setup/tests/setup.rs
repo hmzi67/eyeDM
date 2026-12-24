@@ -91,6 +91,7 @@ fn setups() -> &'static [PathBuf; 2] {
                 ["2026.1.10", "2026.12.2"][(v != "1.0.0") as usize],
             );
             fs::write(s.join("tools/yt-dlp-licence.txt"), "licence").unwrap();
+            fs::copy(exe(HOST_EXE), s.join(ARIA2C)).unwrap();
             let un = exe(UNINSTALL_EXE);
             fs::copy(SETUP, &un).unwrap();
             let un = un.to_str().unwrap();
@@ -497,6 +498,8 @@ fn uninstall_keeps_what_is_not_ours() {
     for d in [
         p.data.join("downloads/7/video/tmp/_MEI1"),
         p.data.join("video-tmp/tmp"),
+        p.data.join("downloads/8/torrent/files"),
+        out.join("Pack.8.part/sub"),
         p.data.join("Finished"),
         out.clone(),
     ] {
@@ -504,7 +507,14 @@ fn uninstall_keeps_what_is_not_ours() {
     }
     let part = out.join("film.mkv.7.part");
     let state = serde_json::json!({"dir": out, "assembly": {"part": part}});
+    let pack = serde_json::json!({"dir": out, "assembly": {"part": out.join("Pack.8.part")}});
     let data = [
+        (p.data.join("downloads/8/state.json"), &*pack.to_string()),
+        (p.data.join("downloads/8/meta.torrent"), "x"),
+        (p.data.join("downloads/8/files.json"), "[]"),
+        (p.data.join("downloads/8/torrent/files/a.aria2"), "x"),
+        (p.data.join("dht.dat"), "x"),
+        (out.join("Pack.8.part/sub/a"), "x"),
         (p.data.join("settings.json"), "{}"),
         (p.data.join("secrets.bak"), "{}"),
         (p.data.join("engine.lock"), ""),
@@ -552,6 +562,7 @@ fn uninstall_keeps_what_is_not_ours() {
         assert!(!f.exists(), "{f:?}");
     }
     assert!(kept[..3].iter().all(|(f, _)| f.exists()));
+    assert!(!out.join("Pack.8.part").exists());
 }
 
 #[test]
@@ -1312,6 +1323,10 @@ fn a_running_video_tool_counts_as_the_app() {
     let e = Env::new("videorun");
     assert_eq!(e.setup_here(1), 0, "{}", e.log());
     let before = e.state();
+    let t = e.run_installed(ARIA2C, &["sleep"]);
+    let r = e.setup(2, &["/WAIT=1"]);
+    assert_eq!(r, code::APP_RUNNING as i32, "{}", e.log());
+    drop(t);
     let run = || e.run_installed(YTDLP, &["sleep"]);
     let mut t = run();
     let refused = code::APP_RUNNING as i32;

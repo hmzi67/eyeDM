@@ -78,7 +78,8 @@ pub fn template() -> Template {
         .button(IDCANCEL, "Cancel", (352, 280, 54, 16))
         .standalone()
 }
-fn columns(l: Wnd) {
+/// The first column, and a narrow one.
+pub fn columns(l: Wnd) {
     let r = l.rect();
     let cw = r.right - r.left - scale(20, l.dpi());
     let time = scale(80, l.dpi());

@@ -22,8 +22,17 @@ xcrun swiftc -O -wmo -swift-version 6 -target "$arch-apple-macos$MACOSX_DEPLOYME
     -Xlinker -dead_strip -o "$app.new/Contents/MacOS/EyeDM"
 strip -x "$app.new/Contents/MacOS/EyeDM"
 cp "$out/eyedm-host" "$app.new/Contents/MacOS/"
+if [ -x tools/aria2c ]; then
+    cp tools/aria2c "$app.new/Contents/MacOS/"
+    codesign --force --sign - "$app.new/Contents/MacOS/aria2c"
+elif [ -n "${CI:-}" ]; then
+    echo "tools/aria2c is missing; scripts/build-aria2.sh makes it" >&2
+    exit 1
+else
+    echo "Without tools/aria2c (scripts/build-aria2.sh) this copy cannot download torrents."
+fi
 sed "s/VERSION/$version/; s/MINIMUM/$MACOSX_DEPLOYMENT_TARGET/" mac/Info.plist >"$app.new/Contents/Info.plist"
-cp LICENSE mac/THIRD-PARTY-LICENSES.txt mac/brand/*.mov mac/brand/eye-*.png "$app.new/Contents/Resources/"
+cp LICENSE mac/THIRD-PARTY-LICENSES.txt scripts/aria2-licence.txt mac/brand/*.mov mac/brand/eye-*.png "$app.new/Contents/Resources/"
 cp -R extension "$app.new/Contents/Resources/extension"
 rm -f "$app.new/Contents/Resources/extension/README.md"
 

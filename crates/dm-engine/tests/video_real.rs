@@ -332,6 +332,7 @@ fn child_process() {
             yt_dlp: Some(root.join("tools").join("yt-dlp.exe")),
             ..Default::default()
         },
+        aria2c: None,
     };
     let e = dm_engine::start(cfg, Arc::new(|| {})).unwrap();
     let id = e.initial_state().downloads[0].id;

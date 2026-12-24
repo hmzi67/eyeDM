@@ -2,7 +2,10 @@
 use crate::filename;
 use crate::splitter::Table;
 use crate::state::Shared;
-use crate::store::{part_name, patient, remove_if_there, seg_path, Assembly, Existing};
+use crate::store::{
+    files_in, move_patiently, part_name, patient, remove_if_there, remove_part, seg_path, size_of,
+    Assembly, Existing,
+};
 use crate::util::{disk_err, lock};
 use crate::winfs;
 use dm_api::{EngineError, Status};
@@ -126,7 +129,8 @@ pub fn assemble(s: &Shared, stop: &dyn Fn() -> bool) -> Result<(), Trouble> {
     finish(s, target)
 }
 
-/// The same for a video that yt-dlp has finished in `from`. `Lost` = it is not there any more.
+/// The same for a video or torrent that another program has finished in `from`. That can be a
+/// whole folder. `Lost` = it is not there any more.
 pub fn assemble_video(s: &Shared, from: &Path, stop: &dyn Fn() -> bool) -> Result<(), Trouble> {
     let (dir, ready, plan) = {
         let c = lock(&s.core);
@@ -137,15 +141,16 @@ pub fn assemble_video(s: &Shared, from: &Path, stop: &dyn Fn() -> bool) -> Resul
     let size = ready.len;
     if let Some((a, t)) = plan.as_ref().and_then(|a| Some((a, a.target.as_ref()?))) {
         let ours = a.file_id.is_some() && winfs::file_id(t).ok() == a.file_id;
-        if !exists(&a.part) && ours && file_len(t) == Some(size) {
+        if !exists(&a.part) && ours && size_of(t).ok() == Some(size) {
             return finish(s, t.clone());
         }
     }
     fs::create_dir_all(&dir)?;
+    let video = lock(&s.core).rec.video.is_some();
     let mut plan = match plan {
         Some(p) => p,
         None => {
-            {
+            if video {
                 let mut c = lock(&s.core);
                 let name = filename::with_ext(&c.rec.file_name, filename::split_ext(&ready.name).1);
                 c.rec.file_name = name;
@@ -153,10 +158,10 @@ pub fn assemble_video(s: &Shared, from: &Path, stop: &dyn Fn() -> bool) -> Resul
             new_part(s, &dir)?
         }
     };
-    if file_len(&src) == Some(size) {
+    if size_of(&src).ok() == Some(size) {
         // The part's name was free when it was recorded, so what is there now is ours.
-        remove_if_there(&plan.part)?;
-        match winfs::move_no_replace(&src, &plan.part) {
+        remove_part(&plan.part)?;
+        match move_patiently(&src, &plan.part) {
             // Another drive.
             Err(e) if e.kind() == ErrorKind::CrossesDevices => copy(&src, &plan.part, stop)?,
             r => r?,
@@ -164,19 +169,37 @@ pub fn assemble_video(s: &Shared, from: &Path, stop: &dyn Fn() -> bool) -> Resul
         plan.len = size;
         lock(&s.core).rec.assembly = Some(plan.clone());
         s.save()?;
-    } else if file_len(&plan.part) != Some(size) {
+    } else if size_of(&plan.part).ok() != Some(size) {
         // Neither here nor there. A move leaves it in one place or the other, whole.
-        remove_if_there(&plan.part)?;
+        remove_part(&plan.part)?;
         crate::download::reset(s)?;
         return Err(Trouble::Lost);
     }
-    winfs::mark_from_internet(&plan.part);
+    for (p, _) in files_in(&plan.part)? {
+        winfs::mark_from_internet(&p);
+    }
     let target = place(s, &dir, &mut plan, stop)?;
     finish(s, target)
 }
 
 /// The source stays until everything is finished, so a broken copy is made again.
 fn copy(from: &Path, to: &Path, stop: &dyn Fn() -> bool) -> Result<(), Trouble> {
+    for (p, _) in files_in(from)? {
+        // Empty if it is the file itself, and then nothing may follow the name.
+        let rel = p.strip_prefix(from).unwrap_or(&p);
+        let to = match rel.as_os_str().is_empty() {
+            true => to.to_path_buf(),
+            false => to.join(rel),
+        };
+        if let Some(d) = to.parent() {
+            fs::create_dir_all(d)?;
+        }
+        copy_file(&p, &to, stop)?;
+    }
+    Ok(())
+}
+
+fn copy_file(from: &Path, to: &Path, stop: &dyn Fn() -> bool) -> Result<(), Trouble> {
     let mut src = patient(|| File::open(from))?;
     let mut out = File::create(to)?;
     let mut buf = vec![0u8; 1 << 20];
@@ -307,7 +330,8 @@ fn place(
                 Err(e)
                     if tries < 50
                         && (winfs::is_busy(&e)
-                            || policy == Existing::Overwrite && winfs::is_denied(&e)) =>
+                            || (policy == Existing::Overwrite || plan.part.is_dir())
+                                && winfs::is_denied(&e)) =>
                 {
                     if stop() {
                         return Err(Trouble::Stopped);
@@ -343,6 +367,9 @@ fn finish(s: &Shared, target: PathBuf) -> Result<(), Trouble> {
             v.forget();
             v.parts = None;
         }
+        if let Some(t) = &mut c.rec.torrent {
+            t.ready = None;
+        }
         c.rec.finished = Some(target);
         c.rec.assembly = None;
         c.rec.status = Status::Complete;
@@ -361,6 +388,7 @@ fn finish(s: &Shared, target: PathBuf) -> Result<(), Trouble> {
         c.rec.assembly = before.assembly;
         c.rec.status = before.status;
         c.rec.video = before.video;
+        c.rec.torrent = before.torrent;
         c.rec.cookies = before.cookies;
         c.rec.user_agent = before.user_agent;
         return Err(e.into());
@@ -372,6 +400,7 @@ fn finish(s: &Shared, target: PathBuf) -> Result<(), Trouble> {
     }
     let _ = crate::store::prune_segments(&s.folder, &|_| false);
     let _ = crate::store::remove_dir(&crate::video::folder(&s.folder));
+    let _ = crate::store::remove_dir(&crate::torrent::folder(&s.folder));
     Ok(())
 }
 

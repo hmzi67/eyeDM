@@ -34,6 +34,12 @@ pub fn move_no_replace(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Takes the free name with an empty file of ours, and replaces that.
 fn move_to_reserved(from: &Path, to: &Path) -> io::Result<()> {
+    if from.is_dir() {
+        std::fs::create_dir(to)?;
+        return std::fs::rename(from, to).inspect_err(|_| {
+            let _ = std::fs::remove_dir(to);
+        });
+    }
     std::fs::File::create_new(to)?;
     std::fs::rename(from, to).inspect_err(|_| {
         let _ = std::fs::remove_file(to);

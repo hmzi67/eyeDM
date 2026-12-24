@@ -38,3 +38,10 @@ name = "fake-ytdlp"
 path = "tests/fake/ytdlp.rs"
 test = false
 doc = false
+
+# And for aria2c.
+[[bin]]
+name = "fake-aria2c"
+path = "tests/fake/aria2c.rs"
+test = false
+doc = false

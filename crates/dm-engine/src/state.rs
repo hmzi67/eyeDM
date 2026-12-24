@@ -25,6 +25,9 @@ pub struct Env {
     /// Downloads running now, of any kind.
     pub running: AtomicUsize,
     pub video: VideoTools,
+    pub aria2c: Option<PathBuf>,
+    /// Who takes part in torrents, as aria2c remembers them.
+    pub dht: PathBuf,
     /// Where the formats of the videos asked about lately are. Only ever in memory.
     direct: Mutex<HashMap<(String, String), BTreeMap<String, Direct>>>,
 }
@@ -40,6 +43,8 @@ impl Env {
         settings: Settings,
         secrets: HashMap<String, Credentials>,
         video: VideoTools,
+        aria2c: Option<PathBuf>,
+        dht: PathBuf,
     ) -> Self {
         Env {
             global: Limiter::new(settings.speed_limit),
@@ -48,6 +53,8 @@ impl Env {
             logins: Logins::default(),
             running: AtomicUsize::new(0),
             video,
+            aria2c,
+            dht,
             direct: Mutex::default(),
         }
     }
@@ -164,6 +171,8 @@ pub struct Core {
     pub retrying: Vec<u8>,
     pub received: u64,
     pub rate: u64,
+    /// Those a torrent is connected with.
+    pub others: u8,
     /// Data was flushed that the state file does not know of yet.
     pub unsaved: bool,
     /// What there was when this run began has not been compared with the server's file yet,
@@ -207,9 +216,10 @@ impl Core {
 
     /// Bytes on disk, and all of them.
     pub fn amount(&self) -> (u64, Option<u64>) {
-        match &self.rec.video {
-            Some(v) => (v.bytes, v.size),
-            None => (self.table.downloaded(), self.table.size()),
+        match (&self.rec.video, &self.rec.torrent) {
+            (Some(v), _) => (v.bytes, v.size),
+            (_, Some(t)) => (t.bytes, t.size),
+            _ => (self.table.downloaded(), self.table.size()),
         }
     }
 
@@ -224,7 +234,7 @@ impl Core {
                 .filter(|_| self.rate > 0)
                 .map(|s| s.saturating_sub(downloaded).div_ceil(self.rate)),
             connections: match self.children.is_empty() {
-                true => self.conns.len() as u8 + video as u8,
+                true => self.conns.len() as u8 + video as u8 + self.others,
                 false => self
                     .children
                     .iter()
@@ -291,6 +301,7 @@ impl Shared {
                 retrying: Vec::new(),
                 received: 0,
                 rate: 0,
+                others: 0,
                 unsaved: false,
                 unproven: false,
                 address: None,
@@ -338,6 +349,7 @@ impl Shared {
                 .and_then(|v| v.wish)
                 .map(wish_label)
                 .or(choice.map(|c| c.label())),
+            torrent: r.torrent.is_some(),
             live: r.video.as_ref().is_some_and(|v| v.live),
             id: self.id,
             url: c.page.as_ref().map_or(&r.url, |p| &p.url).clone(),

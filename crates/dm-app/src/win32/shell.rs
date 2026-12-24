@@ -134,12 +134,17 @@ pub fn open_folder(p: PathBuf) {
 }
 
 /// Icon Windows shows for a file name, chosen by extension without touching the disk.
+/// A name that ends with a backslash stands for a folder.
 pub fn type_icon(name: &str, large: bool) -> Icon {
+    let kind = match name.ends_with('\\') {
+        true => FILE_ATTRIBUTE_DIRECTORY,
+        false => FILE_ATTRIBUTE_NORMAL,
+    };
     unsafe {
         let mut i: SHFILEINFOW = zero();
         SHGetFileInfoW(
             wide(name).as_ptr(),
-            FILE_ATTRIBUTE_NORMAL,
+            kind,
             &mut i,
             size_of::<SHFILEINFOW>() as u32,
             SHGFI_USEFILEATTRIBUTES

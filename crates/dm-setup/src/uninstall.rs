@@ -216,6 +216,16 @@ pub fn sweep(p: &Places, log: &Log) {
 /// Settings, the list and unfinished downloads, by the names the engine and the window use.
 /// Anything else in there stays, above all finished downloads.
 fn remove_data(data: &Path, log: &Log) -> Res<Option<PathBuf>> {
+    // In the folder of a download.
+    const OWN: [&str; 7] = [
+        "state.new",
+        "state.bak",
+        "state.json",
+        "meta.torrent",
+        "files.new",
+        "files.bak",
+        "files.json",
+    ];
     if !data.is_dir() {
         return Ok(None);
     }
@@ -238,16 +248,23 @@ fn remove_data(data: &Path, log: &Log) -> Res<Option<PathBuf>> {
         }
         let folder = format!("downloads\\{id}");
         if let Some(part) = unfinished_part(&data.join(&folder), &id) {
-            let r = patient(RETRY, || fs::remove_file(&part));
-            r.map_err(|e| fail(&part, e))?;
+            // Of a torrent it can be a folder.
+            if let (true, Some(d), Some(n)) = (part.is_dir(), part.parent(), part.file_name()) {
+                delete_tree(d, &n.to_string_lossy());
+            } else {
+                let r = patient(RETRY, || fs::remove_file(&part));
+                r.map_err(|e| fail(&part, e))?;
+            }
         }
         for f in names(data.join(&folder)) {
             let seg = f.strip_prefix("seg-").and_then(|n| n.strip_suffix(".tmp"));
-            if seg.is_some_and(number) || ["state.new", "state.bak", "state.json"].contains(&&*f) {
+            if seg.is_some_and(number) || OWN.contains(&&*f) {
                 del(&format!("{folder}\\{f}"))?;
             }
         }
-        delete_tree(data, &format!("{folder}\\video"));
+        for d in ["video", "torrent"] {
+            delete_tree(data, &format!("{folder}\\{d}"));
+        }
         let _ = safe::delete(data, &folder);
     }
     let _ = safe::delete(data, "downloads");
@@ -257,7 +274,9 @@ fn remove_data(data: &Path, log: &Log) -> Res<Option<PathBuf>> {
             del(&format!("{n}.{e}"))?;
         }
     }
-    del("engine.lock")?;
+    for f in ["dht.dat", "dht.dat__temp", "engine.lock"] {
+        del(f)?;
+    }
     let _ = safe::delete_root(data);
     let left = data.exists();
     log.line(match left {
@@ -295,7 +314,7 @@ fn unfinished_part(folder: &Path, id: &str) -> Option<PathBuf> {
     let name = part.file_name()?.to_str()?.strip_suffix(".part")?;
     let mut ends = name.rsplit('.');
     let named = ends.next() == Some(id) || ends.next() == Some(id);
-    let file = fs::symlink_metadata(&part).is_ok_and(|m| m.is_file() && !win::is_link(&m));
+    let file = fs::symlink_metadata(&part).is_ok_and(|m| !win::is_link(&m));
     (named && file && part.is_absolute() && part.parent() == Some(dir)).then_some(part)
 }
 

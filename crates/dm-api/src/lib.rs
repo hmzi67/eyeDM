@@ -151,6 +151,37 @@ pub struct AddVideo {
     pub start: StartMode,
     pub on_existing: OnExisting,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TorrentSource {
+    Magnet(String), // "magnet:?xt=urn:btih:..."
+    File(Vec<u8>),  // a .torrent
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TorrentInfo {
+    pub name: String,            // sanitised; of the file, or of the folder for several
+    pub url: String,             // names the torrent, without its trackers
+    pub files: Vec<TorrentFile>, // in the torrent's order; never empty
+    pub data: Vec<u8>,           // the .torrent, for `AddTorrent`; opaque to the UI
+    pub category: Category,
+    pub suggested_dir: PathBuf,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TorrentFile {
+    pub number: u32,  // the engine's own; there can be gaps
+    pub path: String, // to look at, with "/"
+    pub size: u64,
+}
+/// Always under a free name; there is nothing to overwrite.
+#[derive(Clone, Debug)]
+pub struct AddTorrent {
+    pub data: Vec<u8>,
+    pub files: Vec<u32>, // numbers of those the user wants
+    pub dir: PathBuf,
+    pub file_name: String, // engine re-sanitises
+    pub category: Category,
+    pub description: String,
+    pub start: StartMode,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartMode {
     Now,
@@ -213,6 +244,7 @@ pub struct DownloadInfo {
     pub video: Option<String>,
     /// A broadcast that is recorded: no size, and Stop ends and keeps it.
     pub live: bool,
+    pub torrent: bool, // `connections` are those it exchanges data with; may be a folder
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Progress {
@@ -344,6 +376,15 @@ pub enum Command {
     },
     /// Only on the user's click: lets yt-dlp fetch its own newest release.
     UpdateVideoTool(RequestId),
+    /// A magnet address is asked about until `CancelProbe`: others may be a long time coming.
+    ProbeTorrent {
+        req: RequestId,
+        source: TorrentSource,
+    },
+    AddTorrent {
+        req: RequestId,
+        item: AddTorrent,
+    },
     Add {
         req: RequestId,
         item: AddDownload,
@@ -445,6 +486,10 @@ pub enum Event {
         req: RequestId,
         result: Result<String, EngineError>,
     },
+    TorrentProbed {
+        req: RequestId,
+        result: Result<TorrentInfo, EngineError>,
+    },
     AddDone {
         req: RequestId,
         result: Result<DownloadId, EngineError>,
@@ -492,6 +537,13 @@ pub enum EngineError {
     StateCorrupt,
     ShuttingDown,
     Video(VideoError),
+    Torrent(TorrentError),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TorrentError {
+    ToolMissing, // aria2c
+    NotATorrent,
+    Unsupported, // only in version 2 of the format
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VideoError {

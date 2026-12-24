@@ -32,7 +32,7 @@ pub struct Tools {
 }
 
 /// Follows links and removes the `\\?\` that not every program understands.
-fn real_file(p: &Path) -> Option<PathBuf> {
+pub fn real_file(p: &Path) -> Option<PathBuf> {
     let p = fs::canonicalize(p).ok().filter(|p| p.is_file())?;
     let s = p.to_str()?;
     let plain = s.strip_prefix(r"\\?\").filter(|s| !s.starts_with("UNC\\"));
@@ -53,7 +53,7 @@ fn local_dir(p: &Path) -> bool {
 
 /// Homebrew's and others'. Programs that the Finder starts do not get them in PATH.
 #[cfg(not(windows))]
-const USUAL: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"];
+pub const USUAL: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"];
 
 #[cfg(not(windows))]
 impl Tools {
@@ -299,7 +299,7 @@ impl Config {
     }
 }
 
-fn proxy_url(p: &ProxyConf) -> String {
+pub fn proxy_url(p: &ProxyConf) -> String {
     use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
     let enc = |s: &str| utf8_percent_encode(s, NON_ALPHANUMERIC).to_string();
     let host = match p.host.contains(':') {

@@ -244,7 +244,7 @@ private struct RowView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(nsImage: Icons.of(row.name))
+            Image(nsImage: Icons.of(row.name, torrent: row.torrent))
                 .resizable()
                 .frame(width: 36, height: 36)
                 .accessibilityHidden(true)
@@ -277,7 +277,11 @@ private struct RowView: View {
 enum Icons {
     private static var known: [String: NSImage] = [:]
 
-    static func of(_ name: String) -> NSImage {
+    static func of(_ name: String, torrent: Bool = false) -> NSImage {
+        // Most torrents are folders, and a folder's name has no real ending.
+        if torrent, UTType(filenameExtension: (name as NSString).pathExtension)?.isDeclared != true {
+            return NSWorkspace.shared.icon(for: .folder)
+        }
         let ext = (name as NSString).pathExtension.lowercased()
         if let i = known[ext] { return i }
         let i = NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)

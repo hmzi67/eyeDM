@@ -7,7 +7,7 @@ use crate::win32::dialog::{self, Dialog, Show};
 use crate::win32::gdi::Icon;
 use crate::win32::template::Template;
 use crate::win32::{listview as lv, *};
-use crate::{format, urls};
+use crate::{format, model};
 use dm_api::{DownloadId, DownloadInfo};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -121,7 +121,7 @@ impl Dialog for Complete {
             );
             w.set(13, &i.url);
             w.set(14, &path(i).display().to_string());
-            let e = urls::extension(&i.file_name);
+            let e = model::icon_key(i);
             shell::type_icon(&format!("x.{e}"), true)
         };
         set_icon(w, 10, &ic);

@@ -186,6 +186,17 @@ pub fn extract(text: &str) -> Vec<String> {
     }
     out
 }
+/// Every distinct magnet address in a piece of text, in order. The engine checks them.
+pub fn magnets(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for w in text.split(|c: char| c.is_whitespace() || "\"'<>`|".contains(c)) {
+        let at = w.to_ascii_lowercase().find("magnet:?");
+        if let Some(m) = at.map(|n| &w[n..]).filter(|m| !out.iter().any(|o| o == m)) {
+            out.push(m.into());
+        }
+    }
+    out
+}
 /// The page of a YouTube video, as docs/VIDEO.md writes it, for any address of one, and the address
 /// of a stream's playlist (HLS, DASH) as it is. What is there is never what the user wants to save.
 pub fn video_page(url: &str) -> Option<String> {
@@ -237,8 +248,17 @@ pub fn single(text: &str) -> Option<String> {
     let t = text.trim();
     (t.len() < 8192).then(|| parse(t)).flatten()
 }
-/// Clipboard monitoring offers only files of a type the user has set up, and videos.
+/// The magnet link, if the text is nothing but one.
+pub fn magnet(text: &str) -> Option<String> {
+    let t = text.trim();
+    let mut all = magnets(t);
+    all.pop().filter(|m| m == t && t.len() < 8192)
+}
+/// Clipboard monitoring offers only files of a type the user has set up, videos and torrents.
 pub fn worth_offering(text: &str, rules: &[CategoryRule]) -> Option<String> {
+    if let Some(m) = magnet(text) {
+        return Some(m);
+    }
     let u = single(text)?;
     let known = category_of(&guess_name(&u), rules) != Category::General;
     (known || video_page(&u).is_some() || is_video_list(&u)).then_some(u)
@@ -428,6 +448,17 @@ mod tests {
         assert!(worth_offering("https://youtu.be/aqz-KE-bpKQ", &rules()).is_some());
         assert!(worth_offering("https://www.youtube.com/", &rules()).is_none());
     }
+    #[test]
+    fn magnet_addresses() {
+        let t = "See <a href=\"magnet:?xt=urn:btih:1&dn=a\"> or MAGNET:?xt=2\nmagnet:?xt=urn:btih:1&dn=a magnet";
+        assert_eq!(magnets(t), ["magnet:?xt=urn:btih:1&dn=a", "MAGNET:?xt=2"]);
+        assert!(extract(t).is_empty());
+        let one = "magnet:?xt=urn:btih:1&tr=https://t.test/a.zip";
+        assert_eq!(magnet(&format!(" {one}\n")).as_deref(), Some(one));
+        assert_eq!(worth_offering(one, &[]).as_deref(), Some(one));
+        assert_eq!(magnet(&format!("see {one}")), None);
+    }
+
     #[test]
     fn videos() {
         for s in [
