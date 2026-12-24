@@ -321,6 +321,8 @@ impl Fake {
                 .and_then(|n| n["downloader"]["current_fragment"]["index"].as_u64())
                 .unwrap_or(0);
             have = index * pieces;
+            // Before the first byte, like the real one.
+            notes_for(&notes, index);
             // With a header: piece 1. Going on, the real one adds it again and counts it.
             if self.script["header"] == json!(true) {
                 have = index.saturating_sub(1) * pieces;
@@ -346,7 +348,7 @@ impl Fake {
             if pieces > 0 {
                 // Fetched apart, then appended at once, then noted. Short but not nothing: a
                 // kill must be able to hit the moments between.
-                let gap = Duration::from_millis(5);
+                let gap = Duration::from_millis(self.number("gap_ms", 5));
                 std::thread::sleep(time);
                 f.write_all(a).unwrap();
                 std::thread::sleep(gap);
