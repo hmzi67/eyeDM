@@ -1,0 +1,22 @@
+[package]
+name = "dm-mac"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+# Empty on Windows.
+[target.'cfg(target_os = "macos")'.dependencies]
+dm-api.workspace = true
+dm-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+libc.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+dm-testserver.workspace = true

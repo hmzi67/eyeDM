@@ -1,0 +1,141 @@
+//! The engine and the browser's messages, for the Mac app in `mac/`. A few C functions that
+//! take and give JSON; the header is `mac/tidepull.h`.
+#![cfg(target_os = "macos")]
+
+mod core;
+mod listen;
+
+// Plain logic of the Windows app that is the same here.
+#[allow(dead_code)]
+#[path = "../../dm-app/src/format.rs"]
+mod format;
+#[allow(dead_code)]
+#[path = "../../dm-app/src/hint.rs"]
+mod hint;
+#[allow(dead_code)]
+#[path = "../../dm-app/src/model.rs"]
+mod model;
+#[allow(dead_code)]
+#[path = "../../dm-app/src/urls.rs"]
+mod urls;
+
+/// What those files want of the Windows module of the same name.
+mod win32 {
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct LocalTime {
+        pub year: u16,
+        pub month: u8,
+        pub day: u8,
+        pub hour: u8,
+        pub minute: u8,
+    }
+    pub fn local_time(unix_ms: i64) -> LocalTime {
+        // SAFETY: plain data, and a call that only writes to it.
+        let t = unsafe {
+            let mut t: libc::tm = std::mem::zeroed();
+            libc::localtime_r(&(unix_ms / 1000), &mut t);
+            t
+        };
+        LocalTime {
+            year: (t.tm_year + 1900) as u16,
+            month: (t.tm_mon + 1) as u8,
+            day: t.tm_mday as u8,
+            hour: t.tm_hour as u8,
+            minute: t.tm_min as u8,
+        }
+    }
+}
+
+use crate::core::Core;
+use serde_json::{json, Value};
+use std::ffi::{c_char, CStr, CString};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+
+static CORE: OnceLock<Arc<Core>> = OnceLock::new();
+
+/// A panic must not cross into Swift. Null then, or for nothing to say.
+fn answer(f: impl FnOnce() -> Option<Value>) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(f))
+        .ok()
+        .flatten()
+        .and_then(|v| CString::new(v.to_string()).ok())
+        .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+/// # Safety
+/// Null or a NUL-terminated string.
+unsafe fn text(p: *const c_char) -> Option<String> {
+    (!p.is_null()).then(|| CStr::from_ptr(p).to_string_lossy().into_owned())
+}
+
+/// Starts everything; once per run, and not on the main thread: it reads the disk and perhaps the
+/// keychain. `wake` is called from any thread when `tp_drain` has something new.
+/// Gives `{"error": ...}` or the first state.
+///
+/// # Safety
+/// `data_dir` is null for the usual folder, or a NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn tp_start(data_dir: *const c_char, wake: extern "C" fn()) -> *mut c_char {
+    // Only a Rust `main` does this by itself.
+    libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    let dir = text(data_dir).map(PathBuf::from);
+    answer(|| {
+        let dir = dir.unwrap_or_else(dm_api::browser::default_data_dir);
+        Some(match Core::start(dir.clone(), Arc::new(move || wake())) {
+            Ok(c) => {
+                let state = c.state();
+                let _ = CORE.set(c);
+                state
+            }
+            Err(_) if listen::elsewhere(&dir, !std::env::args().any(|a| a == "--minimized")) => {
+                json!({ "elsewhere": true })
+            }
+            Err(e) => json!({ "error": e }),
+        })
+    })
+}
+
+/// Everything new since the last call, or null.
+#[no_mangle]
+pub extern "C" fn tp_drain() -> *mut c_char {
+    answer(|| CORE.get()?.drain())
+}
+
+/// What moves in the running downloads.
+#[no_mangle]
+pub extern "C" fn tp_progress() -> *mut c_char {
+    answer(|| Some(CORE.get()?.progress()))
+}
+
+/// Does one thing for the user. False: it was not understood.
+///
+/// # Safety
+/// `command` is a NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn tp_do(command: *const c_char) -> bool {
+    let command = text(command).unwrap_or_default();
+    catch_unwind(AssertUnwindSafe(|| {
+        CORE.get().is_some_and(|c| c.command(&command))
+    }))
+    .unwrap_or(false)
+}
+
+/// Saves and stops; takes up to some 15 s.
+#[no_mangle]
+pub extern "C" fn tp_shutdown() {
+    let _ = catch_unwind(|| {
+        if let Some(c) = CORE.get() {
+            c.shutdown()
+        }
+    });
+}
+
+/// # Safety
+/// `p` came from one of the functions above, and is not used again.
+#[no_mangle]
+pub unsafe extern "C" fn tp_free(p: *mut c_char) {
+    if !p.is_null() {
+        drop(CString::from_raw(p));
+    }
+}
