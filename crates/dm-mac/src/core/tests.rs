@@ -749,3 +749,23 @@ fn what_is_said_of_a_broadcast() {
     assert!(!get(&i).0);
     assert_eq!(r.core.lock().row(&i)["lossy"], true);
 }
+
+#[test]
+fn files_of_an_ftp_server() {
+    let r = Rig::new("ftp");
+    let ftp = dm_testserver::FtpServer::start().unwrap();
+    ftp.file("pub/a b.bin", 5000, 7);
+    let url = ftp.url("pub/a%20b.bin");
+    assert!(r.run(json!({ "c": "offer", "text": format!("Look: {url}") })));
+    let token = r.wait(|v| v["t"] == "offer")["files"][0]["token"].clone();
+    let login = json!({ "user": "me", "password": "pw" });
+    assert!(r.run(json!({ "c": "probe", "token": token, "login": login })));
+    let v = r.wait(|v| v["t"] == "probed");
+    assert_eq!((&v["ok"], &v["name"]), (&json!(true), &json!("a b.bin")));
+    let add = json!({ "c": "add", "token": token, "name": "a b.bin", "dir": r.dir.join("out"),
+        "start": "now", "existing": "ask" });
+    assert!(r.run(add));
+    r.wait(|v| v["t"] == "row" && v["complete"] == true);
+    let size = std::fs::metadata(r.dir.join("out/a b.bin")).unwrap().len();
+    assert_eq!(size, 5000);
+}

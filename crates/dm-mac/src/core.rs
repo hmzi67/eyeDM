@@ -459,6 +459,7 @@ impl Inner {
             "scheduled": i.queue == Some(SCHEDULED),
             // A recording cannot go on either, but what there is of it is kept.
             "lossy": !i.live && !model::lost_by_stopping(std::iter::once(i)).is_empty(),
+            "live": i.live,
             "recording": is_recording(i),
         });
         if let (Value::Object(v), Value::Object(more)) = (&mut v, more) {
