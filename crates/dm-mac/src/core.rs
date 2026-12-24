@@ -1304,7 +1304,8 @@ impl Core {
             return false;
         };
         let links: Vec<&PageLink> = picked.iter().filter_map(|i| page.links.get(*i)).collect();
-        if links.is_empty() || n.offers.len() + links.len() > MAX_WAITING {
+        // The page itself makes room for one.
+        if links.is_empty() || n.offers.len() - 1 + links.len() > MAX_WAITING {
             return false;
         }
         // Asking about each by itself would start yt-dlp as many times, so they are one list.

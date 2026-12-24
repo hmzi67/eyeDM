@@ -12,9 +12,11 @@ struct AskView: View {
                     FileView(offer: f[0]) { model.dismiss(a) }.id(a.id)
                 case .files(let f): FilesView(files: f, model: model) { model.dismiss(a) }
                 case .video(let v): VideoView(offer: v, model: model) { model.dismiss(a) }.id(a.id)
-                case .list(let l): ListOfferView(offer: l, model: model) { model.dismiss(a) }.id(a.id)
+                case .list(let l): ListOfferView(offer: l, model: model) { model.dismiss(a) }
                     // Not before its turn: a page can have many lists, and each starts yt-dlp.
                     .onAppear { if l.videos.isEmpty, l.note.isEmpty, !l.asking { l.probe() } }
+                    // Outside, so that it also appears when it follows another list.
+                    .id(a.id)
                 case .page(let p): PageView(offer: p) { model.dismiss(a) }.id(a.id)
                 case .power(let c): PowerView(countdown: c, model: model)
                 case .prompt(let p): PromptView(prompt: p, model: model) { model.close(a) }.id(a.id)

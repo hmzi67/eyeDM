@@ -236,7 +236,7 @@ final class PageOffer: Identifiable {
 
     func take() {
         if !Core.run("takeLinks", ["token": id, "picked": picked.sorted()]) {
-            note = "That is too many at once. Select at most 2000 links."
+            note = "That is too many at once. Select fewer links."
         }
     }
 
