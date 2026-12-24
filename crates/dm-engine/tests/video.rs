@@ -355,6 +355,10 @@ fn pieces(header: bool) {
     let id = v.try_add(item).unwrap();
     let mut stops = 0;
     for n in 1..=9u64 {
+        // However slow the machine is, some runs get as far as a whole piece.
+        if n % 2 == 0 {
+            v.receiving(id, (v.r.downloaded(id) + 60_000).min(899_999));
+        }
         let done =
             v.r.wait_for(from, Duration::from_millis(180 + n * 37), |e| {
                 matches!(e, Event::Completed(_)).then_some(())

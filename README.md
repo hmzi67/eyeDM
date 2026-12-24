@@ -53,17 +53,23 @@ The pictures show the Mac app. The Windows app looks different.
 
 ## Install on a Mac
 
-There is no ready-made download yet, so you build it yourself. You need macOS 14 or later,
-[Rust](https://rustup.rs/) and Xcode's command line tools with Swift 6 (`xcode-select --install`).
+You need macOS 14 or later.
 
-**1. Build and install the app**
+**1. Install the app**
+
+Download the file for your Mac from the [latest release](https://github.com/hmzi67/eyeDM/releases/latest) and open it
+to unpack it: `EyeDM-mac-apple-silicon.zip` for an M1 or later, `EyeDM-mac-intel.zip` for an Intel Mac. Then, in Terminal:
 
 ```sh
-git clone https://github.com/hmzi67/eyeDM.git
-cd eyeDM
-mac/build.sh     # makes dist/EyeDM.app
-mac/install.sh   # puts it in ~/Applications and registers it with your browsers
+cd ~/Downloads/EyeDM-mac-*/
+xattr -dr com.apple.quarantine .
+./install.sh
 ```
+
+This puts it in `~/Applications` and registers it with your browsers.
+
+The app is not notarised by Apple, so macOS refuses a downloaded copy. The `xattr` line tells macOS that you trust this
+one; leave it out if you do not, and [build the app yourself](#build-on-a-mac).
 
 **2. Add the browser add-on**
 
@@ -80,28 +86,24 @@ brew install yt-dlp ffmpeg
 <details>
 <summary>Updating, removing and the keychain question</summary>
 
-- **Update:** quit EyeDM, run `git pull`, then both scripts again. Reload the add-on on the extensions page.
-- **Installed when it was still called Tidepull?** `mac/install.sh` takes over your list and settings. Then remove
+- **Update:** quit EyeDM and install the new version in the same way. Reload the add-on on the extensions page.
+- **Installed when it was still called Tidepull?** `install.sh` takes over your list and settings. Then remove
   the add-on in your browser and load it again from the folder above.
-- **Remove:** `mac/install.sh --uninstall`. Your downloads and the list stay.
-- **Keychain:** logins are encrypted with a key in the keychain. After you build a new version, macOS asks
+- **Remove:** `./install.sh --uninstall`. Your downloads and the list stay.
+- **Keychain:** logins are encrypted with a key in the keychain. After an update, macOS asks
   once whether it may use that key; choose *Always Allow*.
-- The app is signed for your own Mac only, so a copy of it will be refused on another one.
 
 </details>
 
 ## Install on Windows
 
-EyeDM has no Windows release of its own yet. The installer below is from the original
-[Tidepull](https://github.com/SarmadRazaq/tidepull) project and does not contain the changes made here; for those,
-[build it yourself](#build-on-windows).
-
-1. Download `Tidepull-Setup.exe` from [Tidepull's latest release](https://github.com/SarmadRazaq/tidepull/releases/latest)
-   and run it. It needs no administrator rights.
-2. In Tidepull, open **Menu > Options > Browsers** and follow the steps there to add the browser add-on.
+1. Download `EyeDM-Setup.exe` from the [latest release](https://github.com/hmzi67/eyeDM/releases/latest) and run it.
+   It needs no administrator rights.
+2. In EyeDM, open **Menu > Options > Browsers** and follow the steps there to add the browser add-on.
 
 The installer is not signed, so Windows may show a "Windows protected your PC" warning. You can compare the file
-with `SHA256SUMS.txt` in the release. It needs 64-bit Windows and has only been tried on Windows 11. For videos in
+with `SHA256SUMS.txt` in the release. It needs 64-bit Windows and has only been tried on Windows 11
+and, by automatic checks, on Windows Server 2025. For videos in
 higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](https://nodejs.org/) helps too.
 
 ## Using it
@@ -154,6 +156,17 @@ More to read: [how the browser part works](docs/BROWSER.md), [how videos work](d
 
 Settings and unfinished downloads are kept in `~/Library/Application Support/EyeDM` on a Mac and in
 `%LOCALAPPDATA%\EyeDM` on Windows, where cookies and logins are encrypted with Windows' own data protection.
+
+### Build on a Mac
+
+You need [Rust](https://rustup.rs/) and Xcode's command line tools with Swift 6 (`xcode-select --install`).
+
+```sh
+git clone https://github.com/hmzi67/eyeDM.git
+cd eyeDM
+mac/build.sh     # makes dist/EyeDM.app
+mac/install.sh
+```
 
 ### Build on Windows
 

@@ -1,14 +1,19 @@
-# Builds the Mac and Windows apps. A tag such as v0.3.0 also publishes them as a release;
-# started by hand, it only leaves the files on the run's page.
+# Each push to main builds the Mac and Windows apps and publishes them as a release, such as
+# v0.3.0-12: the version and the number of the run. On `dev` or started by hand on another branch,
+# it only leaves the files on the run's page.
 name: Release
 on:
   push:
-    tags: ['v*']
-    branches: [release-workflow]
+    branches: [main, dev, release-workflow]
+    # Nothing in the apps changes with these.
+    paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# One after the other; of those that wait, only the newest is built.
+concurrency: release-${{ github.ref }}
 
 jobs:
   version:
@@ -16,15 +21,15 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - name: The tag, the app and the add-on have the same version
+      - name: The app and the add-on have the same version
         run: |
           app=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
           [ "$app" = "$(jq -r .version extension/manifest.json)" ]
-          [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "v$app" ]
 
   mac:
     needs: version
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { runner: macos-26, arch: arm64, name: apple-silicon }
@@ -36,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo test --locked -p dm-api -p dm-engine -p dm-host -p dm-mac
+      - run: cargo test --locked --no-fail-fast -p dm-api -p dm-engine -p dm-host -p dm-mac
       - run: mac/build.sh
       - name: Pack
         run: |
@@ -87,8 +92,24 @@ jobs:
           path: dist/EyeDM-Setup.exe
           if-no-files-found: error
 
+  windows-tests:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        # The installer's take ten minutes.
+        crates: ['-p dm-setup', '--workspace --exclude dm-setup']
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+      - run: cargo test --locked --no-fail-fast ${{ matrix.crates }}
+
   release:
-    needs: [mac, windows]
+    needs: [mac, windows, windows-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -102,17 +123,10 @@ jobs:
       - name: Checksums
         run: cd files && sha256sum -- * | tee SHA256SUMS.txt
       - name: Publish
-        if: github.ref_type == 'tag'
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "EyeDM ${GITHUB_REF_NAME#v}" --generate-notes
-
-  trial-tests:
-    runs-on: windows-2025
-    timeout-minutes: 45
-    env:
-      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
-      - run: cargo test --workspace --locked --no-fail-fast
+        run: |
+          version=$(jq -r .version extension/manifest.json)
+          gh release create "v$version-$GITHUB_RUN_NUMBER" files/* --target "$GITHUB_SHA" --latest \
+            --title "EyeDM $version ($GITHUB_RUN_NUMBER)" --generate-notes
