@@ -290,16 +290,22 @@ impl Rig {
         v.sort();
         v
     }
-    /// First byte of every Range request so far.
-    pub fn starts(&self) -> Vec<u64> {
+    /// First byte of every Range request so far, and the last one if it is given.
+    pub fn ranges(&self) -> Vec<(u64, Option<u64>)> {
         self.server
             .log()
             .iter()
             .filter_map(|l| {
-                let r = l.range.as_ref()?.strip_prefix("bytes=")?;
-                r.split('-').next()?.parse().ok()
+                let (a, b) = l.range.as_ref()?.strip_prefix("bytes=")?.split_once('-')?;
+                Some((a.parse().ok()?, b.parse().ok()))
             })
             .collect()
+    }
+    /// First byte of every request for data so far, without those that only compare a little.
+    pub fn starts(&self) -> Vec<u64> {
+        let little = |(a, b): &(u64, Option<u64>)| b.is_some_and(|b| b - a < 4096);
+        let all = self.ranges().into_iter().filter(|x| !little(x));
+        all.map(|x| x.0).collect()
     }
 }
 

@@ -205,6 +205,71 @@ fn f1_unchanged_file_without_validators_resumes() {
     assert!(!r.starts().contains(&0), "{:?}", r.starts());
 }
 
+/// Only a stretch in the middle of what is already there changes, far from where any segment
+/// goes on.
+fn change_one_region(only_one: bool) {
+    let r = Rig::new();
+    let id = half_done(&r, false, false);
+    r.stop(id);
+    let first = r.api().details(id).unwrap().segments[0].done as usize;
+    let mut new = content(1, SIZE);
+    new[first / 3..first / 2].fill(7);
+    let bytes = Arc::new(new.clone());
+    r.server.edit("/a", |f| {
+        f.throttle = None;
+        f.bytes = Some(bytes);
+        f.max_connections = only_one.then_some((1, 503, Some(1)));
+    });
+    let from = r.mark();
+    r.send(Command::Resume(vec![id]));
+    r.complete(from, id);
+    assert!(self::bytes(&r, "a.bin") == new, "a mixture");
+}
+
+#[test]
+fn f1_change_in_one_region_without_validators() {
+    change_one_region(false);
+}
+
+#[test]
+fn f1_change_in_one_region_seen_over_a_single_connection() {
+    change_one_region(true);
+}
+
+/// What comparing may cost: 12 requests for 4 KB, once, however many connections there are.
+#[test]
+fn f1_comparing_is_bounded() {
+    for (validators, most) in [(false, None), (false, Some(1)), (true, None)] {
+        let r = Rig::new();
+        let id = half_done(&r, validators, false);
+        r.stop(id);
+        let had = r.downloaded(id);
+        r.server.edit("/a", |f| {
+            f.throttle = Some(200_000);
+            f.max_connections = most.map(|n| (n, 503, Some(1)));
+        });
+        r.server.clear_log();
+        let from = r.mark();
+        r.send(Command::Resume(vec![id]));
+        r.complete(from, id);
+        r.check("a.bin", 1, SIZE);
+        let little = |(a, b): &(u64, Option<u64>)| b.is_some_and(|b| b - a < 4096);
+        let (small, data): (Vec<_>, Vec<_>) = r.ranges().into_iter().partition(little);
+        let places: std::collections::HashSet<_> = small.iter().collect();
+        match validators {
+            true => assert!(small.is_empty(), "{small:?}"),
+            // One more for each segment that begins now.
+            false => assert!((2..=12 + data.len()).contains(&places.len()), "{small:?}"),
+        }
+        // Refused ones are repeated.
+        assert!(small.len() <= places.len() + 8, "{small:?}");
+        assert!(
+            data.iter().all(|x| x.0 > 0),
+            "{had} bytes were there: {data:?}"
+        );
+    }
+}
+
 #[test]
 fn f1_endless_changes_end_in_an_error() {
     let r = Rig::new();

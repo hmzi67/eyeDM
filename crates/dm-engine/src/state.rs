@@ -163,6 +163,9 @@ pub struct Core {
     pub rate: u64,
     /// Data was flushed that the state file does not know of yet.
     pub unsaved: bool,
+    /// What there was when this run began has not been compared with the server's file yet,
+    /// and the server has not said either that it is still the same.
+    pub unproven: bool,
     /// Used instead of the one on record, which must not hold it.
     pub address: Option<String>,
     /// Longest stretch to ask for at once.
@@ -286,6 +289,7 @@ impl Shared {
                 received: 0,
                 rate: 0,
                 unsaved: false,
+                unproven: false,
                 address: None,
                 piece: None,
                 children: Vec::new(),

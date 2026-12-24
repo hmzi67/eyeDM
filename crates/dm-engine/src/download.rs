@@ -237,6 +237,7 @@ impl Run {
             c.retrying.clear();
             c.rate = 0;
             let started = c.table.downloaded() > 0;
+            c.unproven = started;
             if !started && c.rec.assembly.is_none() && c.rec.existing == Existing::Fail {
                 let p = c.rec.dir.join(&c.rec.file_name);
                 if p.symlink_metadata().is_ok() {
@@ -608,6 +609,7 @@ pub fn reset(s: &Shared) -> Result<(), EngineError> {
     let part = {
         let mut c = lock(&s.core);
         c.table = Table::new(c.table.size());
+        c.unproven = false;
         if let Some(v) = &mut c.rec.video {
             v.reset();
         }
