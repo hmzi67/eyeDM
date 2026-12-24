@@ -46,9 +46,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 Some(u) => a.url = Some(u),
                 // It may hold a password.
                 None if s.contains('@') => {
-                    return Err("The address is not an http or https one.".into())
+                    return Err("The address is not an http, https or ftp one.".into())
                 }
-                None => return Err(format!("Not an http or https address: {s}")),
+                None => return Err(format!("Not an http, https or ftp address: {s}")),
             },
         }
     }
@@ -85,7 +85,7 @@ mod tests {
             &["--data-dir", "--mock"],
             &["--seed", "x"],
             &["--what"],
-            &["ftp://a/b"],
+            &["sftp://a/b"],
             &["file:///c:/windows/system32/calc.exe"],
             &["http://a/", "http://b/"],
         ] {

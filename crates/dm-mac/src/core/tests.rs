@@ -286,13 +286,13 @@ fn an_expired_link_goes_on_from_the_browser() {
     r.wait(|v| v["t"] == "row" && v["id"] == id && v["complete"] == true);
     let got = std::fs::read(r.dir.join("out/a.zip")).unwrap();
     assert!(got == dm_testserver::content(7, 400_000));
-    // It went on, and did not begin again.
+    // It went on, and did not begin again. The first 4 KB are only compared.
     let log = r.server.log();
     let mut from = log.iter().filter(|l| l.path == "/fresh");
     assert!(from.all(|l| l
         .range
         .as_deref()
-        .is_some_and(|r| !r.starts_with("bytes=0-"))));
+        .is_some_and(|r| r == "bytes=0-4095" || !r.starts_with("bytes=0-"))));
 }
 
 #[test]
