@@ -22,7 +22,7 @@ Files in several parts at once, downloads that resume, and videos straight from 
   <a href="#for-developers">For developers</a>
 </p>
 
-<p align="center"><img src="docs/images/main.png" width="720" alt="The main window on a Mac with sample downloads: two running in eight parts each, one paused, one failed, two done"></p>
+<p align="center"><img src="docs/images/main.png" width="720" alt="The main window on a Mac with sample downloads: two running in eight parts each, one paused, one failed, one waiting for the schedule, two done"></p>
 
 EyeDM takes over downloads from Chrome, Edge and Brave, fetches each file over several connections,
 and picks up where it stopped after an interruption. It is a small native program: no Electron and no web view.
@@ -109,9 +109,11 @@ higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](
 - **By hand:** choose **Add Download** (<kbd>⌘</kbd><kbd>N</kbd> on a Mac) and paste one address, or a text with several.
 - **Videos:** use the button that the add-on shows on a player, then pick a quality.
 - **Settings** (<kbd>⌘</kbd><kbd>,</kbd> on a Mac): folder, connections for each file, downloads at once, the speed limit,
-  file types for each category, limits for single sites and the proxy.
-- **Schedule and shutting down** (on a Mac): the clock in the toolbar. EyeDM must be open and the Mac awake when the
-  schedule begins.
+  file types for each category, limits for single sites, the proxy, and the theme on a Mac.
+- **An expired link** (on a Mac): right-click the download and choose **Get a New Link**. Start the file again in the
+  browser or paste a new address, and EyeDM continues where it stopped.
+- **Schedule and shutting down** (on a Mac): use the clock in the toolbar. EyeDM must be open and the Mac awake when the
+  schedule begins. macOS asks once whether EyeDM may shut down the Mac.
 
 <p align="center"><img src="docs/images/add.png" width="480" alt="The question before a download: its name, size and folder"></p>
 
