@@ -34,6 +34,9 @@ enum Menus {
             item("Add Download…", #selector(AppDelegate.addDownload), "n", to: d),
             item("Remove Finished from List", #selector(AppDelegate.clearFinished), to: d),
             .separator(),
+            item("Schedule…", #selector(AppDelegate.showSchedule), to: d),
+            item("Shut Down Mac When Finished", #selector(AppDelegate.toggleShutDown), to: d),
+            .separator(),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
         ])
         _ = menu("Edit", [

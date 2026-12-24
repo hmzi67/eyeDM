@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private let model = Model.shared
     private var main: NSWindow?
     private var settings: NSWindow?
@@ -10,8 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var splash: Splash?
 
     func applicationDidFinishLaunching(_: Notification) {
-        // The logo has no light version.
-        NSApp.appearance = NSAppearance(named: .darkAqua)
+        Theme.apply()
         NSApp.mainMenu = Menus.make(self)
         model.asksChanged = { [weak self] in self?.showAsks() }
         model.openMain = { [weak self] in self?.showMain() }
@@ -92,8 +91,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func addDownload() {
         showMain()
-        // A window made just now has no view yet that could hear it.
-        DispatchQueue.main.async { NotificationCenter.default.post(name: .addDownload, object: nil) }
+        if model.loaded { model.sheet = .add }
+    }
+
+    @objc func showSchedule() {
+        showMain()
+        if model.loaded { model.sheet = .schedule }
+    }
+
+    @objc func toggleShutDown() { model.shutDownWhenDone(!model.shutsDown) }
+
+    func validateMenuItem(_ i: NSMenuItem) -> Bool {
+        guard i.action == #selector(toggleShutDown) else { return true }
+        i.state = model.shutsDown ? .on : .off
+        return model.loaded
     }
 
     @objc func clearFinished() { Core.run("clearFinished") }

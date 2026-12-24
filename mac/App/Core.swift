@@ -57,6 +57,43 @@ enum Core {
         var limit: Int?
         var dir: String
         var atOnce: Int
+        var sites: [Site]
+        var proxy: Proxy?
+        var proxyUser: String
+        var types: [FileType]
+        var schedule: Schedule
+        var scheduleAtOnce: Int
+        var scheduleRuns: Bool
+    }
+
+    struct Site: Decodable, Equatable, Sendable {
+        var pattern: String
+        var connections: Int
+    }
+
+    struct Proxy: Decodable, Hashable, Sendable {
+        var host: String
+        var port: Int
+    }
+
+    struct FileType: Decodable, Hashable, Sendable {
+        var category: String
+        var extensions: String
+        var dir: String
+    }
+
+    /// Times are minutes of the day. Monday is the lowest bit of `days`.
+    struct Schedule: Decodable, Equatable, Sendable {
+        var enabled: Bool
+        var start: Int?
+        var stop: Int?
+        var days: Int
+        /// Year, month and day, instead of `days`.
+        var once: [Int]?
+
+        enum CodingKeys: String, CodingKey {
+            case enabled, start = "start_min", stop = "stop_min", days, once = "once_date"
+        }
     }
 
     struct File: Decodable, Sendable {
@@ -77,14 +114,15 @@ enum Core {
     struct Event: Decodable, Sendable {
         var t: String
         var id, token, prompt: UInt64?
-        var name, detail, badge, url, dir, size, note, title, text, length: String?
+        var name, detail, badge, url, dir, size, note, title, text, length, page: String?
         var part: Double?
         var bytes: UInt64?
         var added: Int64?
-        var complete, failed, working, canStop, canResume, lossy: Bool?
+        var complete, failed, working, canStop, canResume, canRefresh, scheduled, lossy: Bool?
         var ok, auth, exists, update, login: Bool?
         var files: [File]?
         var choices: [Choice]?
-        var choice, connections, limit, atOnce: Int?
+        var choice: Int?
+        var options: Options?
     }
 }

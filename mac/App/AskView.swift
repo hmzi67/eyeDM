@@ -12,6 +12,7 @@ struct AskView: View {
                     FileView(offer: f[0]) { model.dismiss(a) }.id(a.id)
                 case .files(let f): FilesView(files: f, model: model) { model.dismiss(a) }
                 case .video(let v): VideoView(offer: v, model: model) { model.dismiss(a) }.id(a.id)
+                case .power(let c): PowerView(countdown: c, model: model)
                 case .prompt(let p): PromptView(prompt: p, model: model) { model.close(a) }.id(a.id)
                 }
                 if model.asks.count > 1 {
@@ -77,6 +78,7 @@ private struct Decide: View {
     let add: (_ start: String, _ existing: String) -> Void
 
     @State private var start = "now"
+    private var scheduled: Bool { Model.shared.options?.schedule.enabled == true }
 
     var body: some View {
         HStack {
@@ -87,6 +89,7 @@ private struct Decide: View {
                 Button("Keep Both") { add(start, "keep") }.keyboardShortcut(.defaultAction).buttonStyle(SweepButton())
             } else {
                 Button("Download Later") { go("later") }
+                if scheduled { Button("On Schedule") { go("schedule") } }
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
                 Button("Download") { go("now") }.keyboardShortcut(.defaultAction).buttonStyle(SweepButton())
@@ -175,6 +178,9 @@ private struct FilesView: View {
             Spacer()
             Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
             Button("Download Later") { model.add(files, start: "later") }.disabled(count == 0)
+            if model.options?.schedule.enabled == true {
+                Button("On Schedule") { model.add(files, start: "schedule") }.disabled(count == 0)
+            }
             Button("Download \(count)") { model.add(files, start: "queue") }
                 .keyboardShortcut(.defaultAction).buttonStyle(SweepButton()).disabled(count == 0)
         }
@@ -239,6 +245,23 @@ private struct VideoView: View {
             Decide(exists: offer.exists, ready: !offer.sending && !offer.name.isEmpty, cancel: cancel) {
                 offer.add($0, existing: $1)
             }
+        }
+    }
+}
+
+private struct PowerView: View {
+    let countdown: Countdown
+    let model: Model
+
+    var body: some View {
+        Text("The Mac shuts down in ^[\(countdown.left) second](inflect: true).").font(.headline).monospacedDigit()
+        Text("EyeDM has finished downloading, and you asked it to shut down the Mac then. Save your work in other programs, or choose Cancel to keep the Mac on.")
+            .fixedSize(horizontal: false, vertical: true)
+        HStack {
+            Button("Shut Down Now") { model.shutDownNow() }
+            Spacer()
+            Button("Cancel", role: .cancel) { model.shutDownWhenDone(false) }.keyboardShortcut(.defaultAction)
+                .buttonStyle(SweepButton())
         }
     }
 }

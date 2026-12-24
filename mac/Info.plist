@@ -12,6 +12,7 @@
 	<key>LSMinimumSystemVersion</key><string>MINIMUM</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSAppleEventsUsageDescription</key><string>Only to shut down this Mac when the downloads are finished, if you choose that.</string>
 	<key>NSDownloadsFolderUsageDescription</key><string>Finished downloads are saved there.</string>
 	<key>NSDesktopFolderUsageDescription</key><string>You chose this folder for a download.</string>
 	<key>NSDocumentsFolderUsageDescription</key><string>You chose this folder for a download.</string>

@@ -16,10 +16,28 @@ final class Model {
     var toolNote: String?
     var updatingTool = false
     var problem: String?
+    /// What covers the main window.
+    var sheet: Sheet?
+    /// A new link is being looked at, and why the last one was of no use.
+    var renewing = false
+    var renewNote = ""
+    private(set) var shutsDown = false
+
+    enum Sheet: Identifiable {
+        case add, schedule, renew(Row)
+
+        var id: String {
+            switch self {
+            case .add: "add"
+            case .schedule: "schedule"
+            case .renew(let r): "renew \(r.id)"
+            }
+        }
+    }
 
     @ObservationIgnored private var byID: [UInt64: Row] = [:]
     @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private var activity: NSObjectProtocol?
+    @ObservationIgnored private var activity: (options: ProcessInfo.ActivityOptions, token: NSObjectProtocol)?
     @ObservationIgnored var asksChanged: () -> Void = {}
     @ObservationIgnored var openMain: () -> Void = {}
     /// Nobody sees the progress otherwise, so nobody asks for it.
@@ -47,8 +65,7 @@ final class Model {
         case "removed":
             if let id = e.id, byID.removeValue(forKey: id) != nil { rows.removeAll { $0.id == id } }
         case "options":
-            options = Core.Options(
-                connections: e.connections ?? 8, limit: e.limit, dir: e.dir ?? "", atOnce: e.atOnce ?? 1)
+            options = e.options ?? options
         case "offer":
             let files = (e.files ?? []).map(FileOffer.init)
             // Of many, only the addresses are looked at: hundreds of questions would not help.
@@ -71,6 +88,10 @@ final class Model {
         case "withdrawn":
             asks.removeAll { if case .prompt(let p) = $0 { p.id == e.prompt } else { false } }
         case "open": openMain()
+        case "renewed":
+            (renewing, renewNote) = (false, e.note ?? "")
+            if e.note == nil, case .renew(let r) = sheet, r.id == e.id { sheet = nil }
+        case "finished": if shutsDown { countDown() }
         case "tool": (updatingTool, toolNote) = (false, e.note)
         case "error": problem = [e.name, e.note].compactMap(\.self).joined(separator: "\n")
         default: break
@@ -103,7 +124,7 @@ final class Model {
                 let rest = f.filter { $0.id != token }
                 return rest.isEmpty ? nil : .files(rest)
             case .video(let v): return v.id == token ? nil : $0
-            case .prompt: return $0
+            case .prompt, .power: return $0
             }
         }
     }
@@ -115,6 +136,7 @@ final class Model {
         case .files(let f): Core.run("dismiss", ["tokens": f.map(\.id)])
         case .video(let v): Core.run("dismiss", ["tokens": [v.id]])
         case .prompt(let p): p.answer(restart: false)
+        case .power: return shutDownWhenDone(false)
         }
         close(a)
     }
@@ -133,6 +155,54 @@ final class Model {
         asksChanged()
     }
 
+    func renew(_ r: Row, _ link: String) {
+        renewing = Core.run("refresh", ["id": r.id, "url": link])
+        renewNote = renewing ? "" : "This is not an http or https address."
+    }
+
+    // MARK: Shutting down
+
+    /// Never remembered: it has to be chosen each time.
+    func shutDownWhenDone(_ on: Bool) {
+        shutsDown = on
+        Core.run("whenDone", ["on": on])
+        guard on else { return endCountdown() }
+        // Now, because nobody may be there to allow it when the time comes.
+        Task {
+            if await !Power.allowed() {
+                shutDownWhenDone(false)
+                problem = "macOS does not let EyeDM shut down this Mac. Allow it to control “loginwindow” in System Settings › Privacy & Security › Automation."
+            }
+        }
+    }
+
+    private func countDown() {
+        endCountdown()
+        let c = Countdown()
+        c.start { [weak self] in
+            guard let self else { return }
+            // Something new was started. The Mac still shuts down after that.
+            if rows.contains(where: \.working) { return endCountdown() }
+            if c.left <= 0 { shutDownNow() }
+        }
+        asks.insert(.power(c), at: 0)
+        asksChanged()
+    }
+
+    private func endCountdown() {
+        for case .power(let c) in asks { c.stop() }
+        asks.removeAll { if case .power = $0 { true } else { false } }
+        asksChanged()
+    }
+
+    func shutDownNow() {
+        shutDownWhenDone(false)
+        do { try Power.shutDown() } catch {
+            problem = "The Mac was not shut down. \(error.localizedDescription)"
+            openMain()
+        }
+    }
+
     func updateTool() {
         (updatingTool, toolNote) = (true, nil)
         Core.run("updateTool")
@@ -142,11 +212,15 @@ final class Model {
 
     private func watch() {
         let working = rows.contains(where: \.working)
-        if working, activity == nil {
-            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Downloading")
-        } else if !working, let a = activity {
-            ProcessInfo.processInfo.endActivity(a)
-            activity = nil
+        // A schedule must not be slept through by the program; the Mac may sleep.
+        let want: ProcessInfo.ActivityOptions? =
+            working ? .userInitiated
+            : options?.schedule.enabled == true ? .userInitiatedAllowingIdleSystemSleep : nil
+        if want != activity?.options {
+            if let a = activity { ProcessInfo.processInfo.endActivity(a.token) }
+            activity = want.map {
+                ($0, ProcessInfo.processInfo.beginActivity(options: $0, reason: working ? "Downloading" : "Schedule"))
+            }
         }
         if working, visible, timer == nil {
             let t = Timer(timeInterval: 0.5, repeats: true) { _ in

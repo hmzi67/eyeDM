@@ -1,18 +1,29 @@
 import SwiftUI
 
-/// The logo's colours. Everything is dark, so that the eye shines.
+/// The logo's colours, on a dark or a light background.
 enum Brand {
-    static let top = NSColor(srgbRed: 0.047, green: 0.118, blue: 0.239, alpha: 1)
+    private static func pair(light: NSColor, dark: NSColor) -> NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
+    }
+    static let top = pair(
+        light: NSColor(srgbRed: 0.86, green: 0.93, blue: 0.99, alpha: 1),
+        dark: NSColor(srgbRed: 0.047, green: 0.118, blue: 0.239, alpha: 1))
+    private static let bottom = pair(light: NSColor(srgbRed: 0.97, green: 0.985, blue: 1, alpha: 1), dark: night)
+    /// Always dark: also for words on the bright button.
     static let night = NSColor(srgbRed: 0.012, green: 0.031, blue: 0.082, alpha: 1)
     /// Behind white words, as on buttons.
     static let blue = Color(red: 0.11, green: 0.43, blue: 0.87)
-    /// For words and marks on the dark background.
+    /// For words and marks on the background.
+    static let mark = Color(nsColor: pair(
+        light: NSColor(srgbRed: 0.02, green: 0.38, blue: 0.66, alpha: 1),
+        dark: NSColor(srgbRed: 0.44, green: 0.85, blue: 1, alpha: 1)))
+    static let field = Color(nsColor: pair(light: .white.withAlphaComponent(0.7), dark: .black.withAlphaComponent(0.3)))
     static let sky = Color(red: 0.44, green: 0.85, blue: 1)
     static let teal = Color(red: 0.13, green: 0.84, blue: 0.78)
     static let stops = Gradient(colors: [teal, sky, Color(red: 0.36, green: 0.58, blue: 1)]).stops
     static let sweep = LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing)
     static let background = LinearGradient(
-        colors: [Color(nsColor: top), Color(nsColor: night)], startPoint: .top, endPoint: .bottom)
+        colors: [Color(nsColor: top), Color(nsColor: bottom)], startPoint: .top, endPoint: .bottom)
 }
 
 extension View {
@@ -31,10 +42,14 @@ extension NSWindow {
 }
 
 struct Wordmark: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         HStack(spacing: 0) {
-            Text(verbatim: "Eye").foregroundStyle(.white)
-            Text(verbatim: "DM").foregroundStyle(Brand.sweep)
+            Text(verbatim: "Eye").foregroundStyle(.primary)
+            Text(verbatim: "DM")
+                // The bright colours cannot be read on a light background.
+                .foregroundStyle(scheme == .dark ? AnyShapeStyle(Brand.sweep) : AnyShapeStyle(Brand.blue))
         }
         .font(.system(size: 30, weight: .bold, design: .rounded))
         .accessibilityElement()
@@ -64,8 +79,8 @@ extension View {
     /// For lists and text boxes in a window, instead of the system's grey.
     func well() -> some View {
         scrollContentBackground(.hidden)
-            .background(.black.opacity(0.3), in: .rect(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.16)) }
+            .background(Brand.field, in: .rect(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.16)) }
     }
 }
 
@@ -98,9 +113,9 @@ struct SweepBar: ProgressViewStyle {
                 for p in chunks where p.count == 4 {
                     let end = max(p[1] - gap, p[0])
                     let reached = min(p[2], end)
-                    c.fill(box(p[0], end), with: .color(.white.opacity(p[3] > 0 ? 0.2 : 0.12)))
+                    c.fill(box(p[0], end), with: .color(.primary.opacity(p[3] > 0 ? 0.2 : 0.12)))
                     c.fill(box(p[0], reached), with: colours)
-                    if p[3] > 0 { c.fill(box(max(reached - 2 * gap, p[0]), reached), with: .color(.white)) }
+                    if p[3] > 0 { c.fill(box(max(reached - 2 * gap, p[0]), reached), with: .color(.primary)) }
                 }
             }
             .frame(height: 9)
@@ -112,7 +127,7 @@ struct SweepBar: ProgressViewStyle {
         @Environment(\.accessibilityReduceMotion) private var still
 
         var body: some View {
-            Capsule().fill(.white.opacity(0.14))
+            Capsule().fill(.primary.opacity(0.14))
                 .overlay {
                     // Uncovered, not stretched: the colours stay where they are.
                     Brand.sweep.mask(alignment: .leading) {

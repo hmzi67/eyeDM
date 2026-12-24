@@ -125,6 +125,7 @@ enum Ask {
     case files([FileOffer])
     case video(VideoOffer)
     case prompt(Prompt)
+    case power(Countdown)
 
     /// Prompts have numbers of their own.
     var id: String {
@@ -132,6 +133,7 @@ enum Ask {
         case .files(let f): "file \(f.first?.id ?? 0)"
         case .video(let v): "file \(v.id)"
         case .prompt(let p): "prompt \(p.id)"
+        case .power: "power"
         }
     }
 }

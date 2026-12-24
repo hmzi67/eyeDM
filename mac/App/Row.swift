@@ -18,6 +18,11 @@ final class Row: Identifiable {
     private(set) var working = false
     private(set) var canStop = false
     private(set) var canResume = false
+    private(set) var canRefresh = false
+    /// Waits for the schedule.
+    private(set) var scheduled = false
+    /// Where the browser found it.
+    private(set) var page = ""
     /// What was received is lost when it is stopped.
     private(set) var lossy = false
 
@@ -36,6 +41,9 @@ final class Row: Identifiable {
         if !working { set(\.chunks, []) }
         set(\.canStop, e.canStop ?? false)
         set(\.canResume, e.canResume ?? false)
+        set(\.canRefresh, e.canRefresh ?? false)
+        set(\.scheduled, e.scheduled ?? false)
+        set(\.page, e.page ?? "")
         set(\.lossy, e.lossy ?? false)
     }
 

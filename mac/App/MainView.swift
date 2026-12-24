@@ -8,7 +8,6 @@ struct MainView: View {
     @State private var scope = Scope.all
     @State private var search = ""
     @State private var selected: Set<UInt64> = []
-    @State private var adding = false
     @State private var stopping: [Row] = []
     @State private var removing: [Row] = []
 
@@ -34,8 +33,16 @@ struct MainView: View {
             .overlay { empty }
             .searchable(text: $search, prompt: "Name")
             .toolbar { tools }
-            .sheet(isPresented: $adding) { AddView() }
-            .onReceive(NotificationCenter.default.publisher(for: .addDownload)) { _ in adding = model.loaded }
+            .sheet(item: $model.sheet) { s in
+                switch s {
+                case .add: AddView()
+                case .schedule:
+                    if let o = model.options {
+                        ScheduleView(schedule: o.schedule, atOnce: o.scheduleAtOnce, runs: o.scheduleRuns)
+                    }
+                case .renew(let r): RenewView(model: model, row: r)
+                }
+            }
             .confirmationDialog(
                 "Stop and lose what was received?", isPresented: $stopping.isNotEmpty, presenting: stopping
             ) { rows in
@@ -74,7 +81,7 @@ struct MainView: View {
                 Wordmark()
                 Text("No downloads yet").font(.title3.weight(.semibold))
                 Text("Click a download in your browser, or add an address.").foregroundStyle(.secondary)
-                Button("Add Download…") { adding = true }
+                Button("Add Download…") { model.sheet = .add }
                     .buttonStyle(SweepButton())
                     .padding(.top, 6)
             }
@@ -96,7 +103,7 @@ struct MainView: View {
         }
         ToolbarItemGroup {
             let rows = picked
-            Button("Add Download", systemImage: "plus") { adding = true }
+            Button("Add Download", systemImage: "plus") { model.sheet = .add }
                 .disabled(!model.loaded)
                 .help("Add a download")
             Button("Resume", systemImage: "play.fill") { resume(rows) }
@@ -108,6 +115,17 @@ struct MainView: View {
             Button("Remove", systemImage: "trash") { removing = rows }
                 .disabled(rows.isEmpty)
                 .help("Remove")
+            let waits = model.shutsDown || model.options?.schedule.enabled == true
+            Menu {
+                Button("Schedule…") { model.sheet = .schedule }
+                Toggle("Shut Down Mac When Finished", isOn: Binding(
+                    get: { model.shutsDown }, set: { model.shutDownWhenDone($0) }))
+            } label: {
+                Image(systemName: waits ? "clock.badge.checkmark" : "clock")
+                    .accessibilityLabel("Schedule and shutting down")
+            }
+            .disabled(!model.loaded)
+            .help("Schedule, and what happens when everything is finished")
         }
     }
 
@@ -126,6 +144,14 @@ struct MainView: View {
                 Core.run("restart", ["ids": rows.filter { $0.failed || $0.canResume }.map(\.id)])
             }
             .disabled(!rows.contains { $0.failed || $0.canResume })
+            if rows.count == 1, rows[0].canRefresh {
+                Button("Get a New Link…") { model.sheet = .renew(rows[0]) }
+            }
+            if rows.allSatisfy(\.scheduled) {
+                Button("Remove from Schedule") { Core.run("enqueue", ["ids": rows.map(\.id), "on": false]) }
+            } else {
+                Button("Add to Schedule") { schedule(rows) }.disabled(!rows.contains(where: \.canResume))
+            }
             Divider()
             Button(rows.count == 1 ? "Copy Address" : "Copy Addresses") {
                 NSPasteboard.general.clearContents()
@@ -154,6 +180,12 @@ struct MainView: View {
         Core.run("resume", ["ids": rows.filter(\.canResume).map(\.id)])
     }
 
+    private func schedule(_ rows: [Row]) {
+        Core.run("enqueue", ["ids": rows.filter(\.canResume).map(\.id), "on": true])
+        // Without one they would wait forever.
+        if model.options?.schedule.enabled != true { model.sheet = .schedule }
+    }
+
     private func askToStop(_ rows: [Row]) {
         if rows.contains(where: \.lossy) { stopping = rows } else { stop(rows) }
     }
@@ -166,10 +198,6 @@ struct MainView: View {
         Core.run("delete", ["ids": rows.map(\.id), "files": files])
         selected.subtract(rows.map(\.id))
     }
-}
-
-extension Notification.Name {
-    static let addDownload = Notification.Name("addDownload")
 }
 
 extension Array {
@@ -195,7 +223,7 @@ private struct RowView: View {
         // On the colour of a selected row only white can be read.
         if prominence == .increased { return AnyShapeStyle(.primary) }
         if row.failed { return AnyShapeStyle(.red) }
-        return row.working || row.complete ? AnyShapeStyle(Brand.sky) : AnyShapeStyle(.secondary)
+        return row.working || row.complete ? AnyShapeStyle(Brand.mark) : AnyShapeStyle(.secondary)
     }
 
     var body: some View {
