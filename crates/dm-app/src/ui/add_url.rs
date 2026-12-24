@@ -66,7 +66,7 @@ impl Dialog for AddUrl {
             }
             IDOK => {
                 let Some(u) = urls::parse_typed(&w.get(10)) else {
-                    let t = "This is not an http or https address. Check it and try again.";
+                    let t = "This is not an http, https or ftp address. Check it and try again.";
                     message_box(w, "Add a link", t, BoxKind::Error);
                     w.item(10).focus();
                     w.select_all(10);

@@ -3,8 +3,9 @@
 //! ureq's own way (`Agent::shutdown`, which shuts the socket down from another thread)
 //! does not wake a blocked read on Windows: the read ends only at its timeout. This
 //! connector waits in short slices with `WSAPoll` (`poll` on macOS) instead and checks a flag in between.
+use std::borrow::Cow;
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 #[cfg(windows)]
 use std::os::windows::io::AsRawSocket;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,39 +43,103 @@ impl<In: Transport> Connector<In> for TcpConnector {
         if let Some(t) = chained {
             return Ok(Some(Either::A(t)));
         }
-        let budget = details
-            .timeout
-            .not_zero()
-            .map_or(Duration::from_secs(60), |d| *d);
-        let t0 = Instant::now();
-        let mut last = Error::ConnectionFailed;
-        let count = details.addrs.len();
-        for (i, addr) in details.addrs.iter().enumerate() {
-            cancelled(&self.cancel)?;
-            let left = budget.saturating_sub(t0.elapsed());
-            if left.is_zero() {
-                return Err(Error::Timeout(Timeout::Connect));
-            }
-            // Half of what is left, so one dead address does not use up everything.
-            let share = if i + 1 == count { left } else { left / 2 };
-            match TcpStream::connect_timeout(addr, share.max(Duration::from_millis(10))) {
-                Ok(stream) => {
-                    cancelled(&self.cancel)?;
-                    stream.set_nodelay(true)?;
-                    let c = details.config;
-                    return Ok(Some(Either::B(TcpTransport {
-                        stream,
-                        cancel: self.cancel.clone(),
-                        buffers: LazyBuffers::new(c.input_buffer_size(), c.output_buffer_size()),
-                    })));
-                }
-                Err(e) if e.kind() == io::ErrorKind::TimedOut => {
-                    last = Error::Timeout(Timeout::Connect)
-                }
-                Err(e) => last = e.into(),
-            }
+        open(details, &details.addrs, &self.cancel, None).map(|t| Some(Either::B(t)))
+    }
+}
+
+/// Takes plain http:// requests straight to the proxy, which is told the whole address. Many
+/// proxies refuse a tunnel (CONNECT) to anything but port 443. Must come before ureq's own
+/// `ConnectProxyConnector`, to which it leaves https.
+#[derive(Debug)]
+pub struct PlainProxyConnector {
+    pub cancel: Arc<AtomicBool>,
+}
+
+impl Connector for PlainProxyConnector {
+    type Out = TcpTransport;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        _: Option<()>,
+    ) -> Result<Option<TcpTransport>, Error> {
+        let Some(proxy) = details.config.proxy().filter(|_| !details.needs_tls()) else {
+            return Ok(None);
+        };
+        let host = details.uri.authority().ok_or(Error::HostNotFound)?;
+        let (config, resolver) = (details.config, details.resolver);
+        let addrs = resolver.resolve(proxy.uri(), config, details.timeout)?;
+        let whole = format!("http://{host}");
+        open(details, &addrs, &self.cancel, Some(whole)).map(Some)
+    }
+}
+
+fn open(
+    details: &ConnectionDetails,
+    addrs: &[SocketAddr],
+    cancel: &Arc<AtomicBool>,
+    origin: Option<String>,
+) -> Result<TcpTransport, Error> {
+    let budget = details
+        .timeout
+        .not_zero()
+        .map_or(Duration::from_secs(60), |d| *d);
+    let c = details.config;
+    Ok(TcpTransport {
+        stream: dial(addrs, budget, cancel)?,
+        cancel: cancel.clone(),
+        buffers: LazyBuffers::new(c.input_buffer_size(), c.output_buffer_size()),
+        origin,
+    })
+}
+
+/// Connects to the first address that answers.
+pub fn dial(
+    addrs: &[SocketAddr],
+    budget: Duration,
+    cancel: &AtomicBool,
+) -> Result<TcpStream, Error> {
+    let t0 = Instant::now();
+    let mut last = Error::ConnectionFailed;
+    for (i, addr) in addrs.iter().enumerate() {
+        cancelled(cancel)?;
+        let left = budget.saturating_sub(t0.elapsed());
+        if left.is_zero() {
+            return Err(Error::Timeout(Timeout::Connect));
         }
-        Err(last)
+        // Half of what is left, so one dead address does not use up everything.
+        let share = if i + 1 == addrs.len() { left } else { left / 2 };
+        match TcpStream::connect_timeout(addr, share.max(Duration::from_millis(10))) {
+            Ok(stream) => {
+                cancelled(cancel)?;
+                stream.set_nodelay(true)?;
+                return Ok(stream);
+            }
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                last = Error::Timeout(Timeout::Connect)
+            }
+            Err(e) => last = e.into(),
+        }
+    }
+    Err(last)
+}
+
+/// Waits for data or the end of the connection. `false` if the time is up.
+pub fn wait_input(
+    s: &TcpStream,
+    limit: Option<Duration>,
+    cancel: &AtomicBool,
+) -> Result<bool, Error> {
+    let t0 = Instant::now();
+    loop {
+        cancelled(cancel)?;
+        let left = limit.map_or(SLICE, |l| l.saturating_sub(t0.elapsed()));
+        if left.is_zero() {
+            return Ok(false);
+        }
+        if readable(s, left.min(SLICE))? {
+            return Ok(true);
+        }
     }
 }
 
@@ -82,6 +147,8 @@ pub struct TcpTransport {
     stream: TcpStream,
     cancel: Arc<AtomicBool>,
     buffers: LazyBuffers,
+    /// Still to be put before the path in the request line, for a proxy.
+    origin: Option<String>,
 }
 
 impl std::fmt::Debug for TcpTransport {
@@ -123,8 +190,13 @@ impl Transport for TcpTransport {
         // Requests are small and fit in the socket's buffer, so this hardly ever waits.
         self.stream
             .set_write_timeout(timeout.not_zero().map(|d| *d))?;
-        let out = &self.buffers.output()[..amount];
-        (&self.stream).write_all(out).map_err(|e| match e.kind() {
+        let mut out = Cow::Borrowed(&self.buffers.output()[..amount]);
+        if let Some(origin) = self.origin.take() {
+            // ureq itself only writes the path.
+            let rest = out.strip_prefix(b"GET ").ok_or(Error::ConnectionFailed)?;
+            out = [b"GET ", origin.as_bytes(), rest].concat().into();
+        }
+        (&self.stream).write_all(&out).map_err(|e| match e.kind() {
             io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => Error::Timeout(timeout.reason),
             _ => e.into(),
         })
@@ -136,19 +208,8 @@ impl Transport for TcpTransport {
             return Err(Error::Timeout(timeout.reason));
         }
         let limit = timeout.not_zero().map(|d| *d);
-        let t0 = Instant::now();
-        loop {
-            cancelled(&self.cancel)?;
-            let left = match limit {
-                Some(l) => l.saturating_sub(t0.elapsed()),
-                None => SLICE,
-            };
-            if left.is_zero() {
-                return Err(Error::Timeout(timeout.reason));
-            }
-            if readable(&self.stream, left.min(SLICE))? {
-                break;
-            }
+        if !wait_input(&self.stream, limit, &self.cancel)? {
+            return Err(Error::Timeout(timeout.reason));
         }
         let n = loop {
             match (&self.stream).read(self.buffers.input_append_buf()) {

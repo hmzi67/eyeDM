@@ -96,12 +96,20 @@ fn size_text(c: &VideoChoice) -> String {
     }
 }
 /// As players show it: 4:05 or 1:02:03.
-fn clock(s: u64) -> String {
+pub fn clock(s: u64) -> String {
     let (h, m, sec) = (s / 3600, s / 60 % 60, s % 60);
     if h > 0 {
         format!("{h}:{m:02}:{sec:02}")
     } else {
         format!("{m}:{sec:02}")
+    }
+}
+/// The status line while nothing is being done.
+fn idle(live: bool) -> &'static str {
+    if live {
+        "Recording begins with the download. The size is not known."
+    } else {
+        ""
     }
 }
 /// A name the user has typed, for another quality: only an extension that was ours changes.
@@ -178,14 +186,19 @@ impl Video {
             Err(e) => return self.failed(w, &e),
         };
         w.set(NAME, &info.title);
-        let length = info.duration_secs.map(clock);
-        w.set(LENGTH, &length.unwrap_or("Length unknown".into()));
+        let length = match info.duration_secs {
+            _ if info.live => "Live broadcast".into(),
+            Some(s) => clock(s),
+            None => "Length unknown".into(),
+        };
+        w.set(LENGTH, &length);
         let rows: Vec<_> = info
             .choices
             .iter()
             .map(|c| vec![c.label.clone(), size_text(c)])
             .collect();
         let n = info.default_choice.min(rows.len() - 1);
+        let live = info.live;
         self.info.replace(Some(info));
         self.enable(w, true);
         for id in [MESSAGE, UPDATE, RETRY] {
@@ -197,6 +210,7 @@ impl Video {
         self.chosen.set(n);
         self.choose(w, n);
         lv::select(l, n as i32);
+        w.set(STATUS, idle(live));
         let twin = app().with_list(|d, _| {
             let same = |i: &&DownloadInfo| i.video.is_some() && i.url == self.page.url;
             d.values().find(same).cloned()
@@ -253,7 +267,12 @@ impl Video {
         let (Some(c), Some(old)) = (of(n), of(self.chosen.replace(n))) else {
             return;
         };
-        w.set(SIZE, &size_text(c));
+        let size = if info.live {
+            "Recorded until it ends or you stop it".into()
+        } else {
+            size_text(c)
+        };
+        w.set(SIZE, &size);
         let s = app().settings();
         let kind = |c: &VideoChoice| urls::category_of(&c.file_name, &s.categories);
         if !self.own_category.get() {
@@ -320,7 +339,8 @@ impl Video {
         if w.exists() {
             self.adding.set(false);
             self.enable(w, true);
-            w.set(STATUS, "");
+            let live = self.info.borrow().as_ref().is_some_and(|i| i.live);
+            w.set(STATUS, idle(live));
         }
     }
     fn submit(&self, w: Wnd, item: AddVideo, then: Option<QueueId>) {

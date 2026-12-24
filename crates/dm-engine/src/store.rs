@@ -2,13 +2,14 @@
 use crate::splitter::{Seg, Table};
 use crate::util::{disk_err, lock};
 use crate::winfs;
-use dm_api::{Category, EngineError, QueueInfo, Settings, Status, UnixMs};
+use dm_api::{Category, EngineError, QueueInfo, Settings, Status, UnixMs, VideoQuality};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const SCHEMA: u32 = 1;
@@ -208,6 +209,16 @@ pub struct VideoRec {
     /// The formats are plain files, which the engine fetches itself.
     #[serde(default)]
     pub direct: bool,
+    /// What the user asked for before anybody knew the formats. Until they are, `choice` only
+    /// stands in for one.
+    #[serde(default)]
+    pub wish: Option<VideoQuality>,
+    /// A broadcast that is recorded; see `video/live.rs`.
+    #[serde(default)]
+    pub live: bool,
+    /// Set to end the recording that runs.
+    #[serde(skip)]
+    pub over: Arc<AtomicBool>,
 }
 
 impl VideoRec {
@@ -280,6 +291,10 @@ pub struct Record {
     pub refreshed: bool,
     /// Segment files were flushed and closed properly.
     pub clean: bool,
+    /// The start of the system (`winfs::boot_id`) in which the segment files were written. While
+    /// that lasts, only the program can have crashed, and the system still has all it wrote.
+    #[serde(default)]
+    pub boot: Option<String>,
     pub size: Option<u64>,
     pub next_seg: u32,
     pub segs: Vec<SegRec>,
@@ -422,6 +437,8 @@ pub fn load_download(dir: &Path, id: u64) -> Result<(Record, Table), EngineError
             (a.done_segs, a.len) = (1, len.unwrap_or(0));
         }
     }
+    let flush = |p: &Path| winfs::sync(&fs::OpenOptions::new().write(true).open(p)?);
+    let same_boot = rec.boot.is_some() && rec.boot == winfs::boot_id(dir);
     let in_part = rec.assembly.as_ref().map_or(0, |a| a.done_segs);
     let mut segs = Vec::with_capacity(rec.segs.len());
     for (i, s) in rec.segs.iter().enumerate() {
@@ -444,9 +461,10 @@ pub fn load_download(dir: &Path, id: u64) -> Result<(Record, Table), EngineError
                 Err(e) => return Err(disk_err(&e)),
             };
             let mut keep = s.end.map_or(have, |e| have.min(e - s.start));
-            if !rec.clean {
-                // After a crash only flushed bytes can be trusted.
-                keep = keep.min(s.synced);
+            // After a power cut only flushed bytes can be trusted, whatever the length says.
+            // The others become flushed ones now, as the table calls them that.
+            if !rec.clean && keep > s.synced && !(same_boot && flush(&p).is_ok()) {
+                keep = s.synced;
             }
             if keep < have {
                 patient(|| fs::OpenOptions::new().write(true).open(&p)?.set_len(keep))
@@ -566,6 +584,7 @@ pub mod tests {
             no_range: false,
             refreshed: false,
             clean: true,
+            boot: None,
             size: None,
             next_seg: 0,
             segs: vec![],
@@ -678,6 +697,58 @@ pub mod tests {
         let (_, t) = load_download(p, 1).unwrap();
         assert_eq!(t.segs()[0].done(), 10_000);
         assert_eq!(fs::read(seg_path(p, 0)).unwrap(), vec![7u8; 10_000]);
+    }
+
+    /// Only the program crashed: the system still has what was written but not flushed.
+    #[test]
+    fn a_crash_in_the_same_boot_costs_nothing() {
+        let here = |p: &Path| winfs::boot_id(p);
+        let other = |_: &Path| Some("another".to_string());
+        type Boot<'a> = &'a dyn Fn(&Path) -> Option<String>;
+        let cases: [(Boot, bool); 3] = [(&here, true), (&other, false), (&|_| None, false)];
+        for (boot, same) in cases {
+            let d = TempDir::new();
+            let p = d.path();
+            let mut r = record(1, p);
+            (r.clean, r.boot) = (false, boot(p));
+            r.segs[0].synced = 10_000;
+            write_json(p, "state", &r).unwrap();
+            fs::write(seg_path(p, 0), vec![7u8; 30_000]).unwrap();
+            let all = same && cfg!(target_os = "macos");
+            let want = if all { 30_000 } else { 10_000 };
+            let (_, t) = load_download(p, 1).unwrap();
+            assert_eq!((t.segs()[0].done(), t.segs()[0].synced), (want, want));
+            assert_eq!(fs::metadata(seg_path(p, 0)).unwrap().len(), want);
+        }
+    }
+
+    /// Killed while everything is forgotten: what is left of the old data must not come back.
+    #[test]
+    fn a_reset_is_final() {
+        let d = TempDir::new();
+        let p = d.path();
+        let mut r = record(1, p);
+        (r.clean, r.boot) = (false, winfs::boot_id(p));
+        write_json(p, "state", &r).unwrap();
+        fs::write(seg_path(p, 0), "old").unwrap();
+        let (r, t) = load_download(p, 1).unwrap();
+        crate::download::reset(&crate::state::Shared::new(p.to_path_buf(), r, t)).unwrap();
+        // As if it had not come as far as deleting this.
+        fs::write(seg_path(p, 0), "old").unwrap();
+        assert_eq!(load_download(p, 1).unwrap().1.downloaded(), 0);
+    }
+
+    /// States of older versions have no `boot`, and those know nothing of it.
+    #[test]
+    fn older_states_still_load() {
+        let d = TempDir::new();
+        let p = d.path();
+        let mut v = serde_json::to_value(record(1, p)).unwrap();
+        v.as_object_mut().unwrap().remove("boot").unwrap();
+        v["clean"] = false.into();
+        fs::write(p.join("state.json"), v.to_string()).unwrap();
+        fs::write(seg_path(p, 0), "unflushed").unwrap();
+        assert_eq!(load_download(p, 1).unwrap().1.downloaded(), 0);
     }
 
     #[test]

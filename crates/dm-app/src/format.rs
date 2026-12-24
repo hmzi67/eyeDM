@@ -104,6 +104,7 @@ pub fn status(i: &DownloadInfo, done: u64) -> String {
             Some(_) => "Joining...".into(),
             None => "Joining parts...".into(),
         },
+        Status::Downloading if i.live => "Recording".into(),
         Status::Downloading | Status::Queued | Status::Stopped => p.unwrap_or_default(),
     }
 }
@@ -113,6 +114,7 @@ pub fn status_long(i: &DownloadInfo, now: UnixMs) -> String {
         Status::Stopped => "Stopped".into(),
         Status::Queued => "Waiting in the queue".into(),
         Status::Connecting => "Connecting...".into(),
+        Status::Downloading if i.live => "Recording. Stop ends it and keeps the video.".into(),
         Status::Downloading => "Receiving data...".into(),
         Status::WaitingRetry { at } => {
             format!("Trying again in {} sec", ((at - now).max(0) + 999) / 1000)
@@ -146,7 +148,7 @@ pub fn error(e: &EngineError) -> String {
     use EngineError::*;
     match e {
         InvalidUrl => "the address is not valid.".into(),
-        UnsupportedScheme => "only http and https addresses are supported.".into(),
+        UnsupportedScheme => "only http, https and ftp addresses are supported.".into(),
         InvalidInput(s) => format!("a value was not accepted: {s}"),
         NotFound => "the download is no longer in the list.".into(),
         InvalidState => "that cannot be done in the download's current state.".into(),
@@ -204,7 +206,7 @@ fn video_error(e: &VideoError) -> String {
         }
         Unsupported => "no video was found on this page.".into(),
         Protected => "this video is copy-protected, so it cannot be downloaded.".into(),
-        Live => "this is a live broadcast. Try again when it is over.".into(),
+        Live => "this is a live broadcast. Once it is on, add its address by itself to record it. Not every kind can be recorded.".into(),
         SignIn => "this video needs signing in, which is not supported.".into(),
         Unavailable => "this video was removed or is not offered in your country.".into(),
         Outdated => "the site has changed. An update of the video tool may help.".into(),

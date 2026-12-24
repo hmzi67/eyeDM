@@ -64,8 +64,10 @@ pub struct File {
 }
 struct Batch {
     files: RefCell<Vec<File>>,
-    /// Videos, which need a quality each and so are added by themselves.
+    /// Videos and playlists, which need a quality each and so are added by themselves.
     left_out: usize,
+    /// Playlists are among those.
+    lists: bool,
     _count: Option<Token>,
     queues: RefCell<Vec<QueueId>>,
     ready: Cell<bool>,
@@ -132,10 +134,15 @@ impl Dialog for Batch {
         self.queues.replace(q.into_iter().map(|q| q.id).collect());
         if self.left_out > 0 {
             let n = self.left_out;
-            let s = if n == 1 { "" } else { "s" };
+            let (what, them) = match (self.lists, n) {
+                (false, 1) => ("video", "videos"),
+                (false, _) => ("videos", "videos"),
+                (true, 1) => ("playlist", "playlists"),
+                (true, _) => ("addresses", "them"),
+            };
             w.set(
                 LEFT_OUT,
-                &format!("{n} YouTube video{s} left out. Add videos one at a time with Add URL."),
+                &format!("{n} {what} left out. Add {them} one at a time with Add URL."),
             );
         }
         w.check(BY_TYPE, true);
@@ -262,26 +269,35 @@ pub fn open(urls: Vec<String>) {
 }
 pub fn open_files(mut files: Vec<File>, how: Show) {
     let mut videos = std::collections::BTreeSet::new();
-    files.retain(|f| match urls::video_page(&f.request.url) {
-        Some(v) => {
-            videos.insert(v);
-            false
+    files.retain(|f| {
+        let u = &f.request.url;
+        let list = || urls::is_video_list(u).then(|| u.clone());
+        match urls::video_page(u).or_else(list) {
+            Some(v) => {
+                videos.insert(v);
+                false
+            }
+            None => true,
         }
-        None => true,
     });
     if let (true, Some(v)) = (files.is_empty(), videos.first()) {
         if videos.len() == 1 {
-            return super::video::open_url(v, how);
+            return if urls::is_video_list(v) {
+                super::video_list::open(v, how)
+            } else {
+                super::video::open_url(v, how)
+            };
         }
         let t = format!(
-            "These {} addresses are YouTube videos, and each needs its own choice of quality. \
-             Add them with Add URL, or with the EyeDM button on the video's page.",
+            "These {} addresses are videos or playlists, and each needs its own choice \
+             of quality. Add them with Add URL, or with the EyeDM button on the video's page.",
             videos.len()
         );
         return super::small::notice_as("Videos are added one at a time", &t, how);
     }
     let d = Batch {
         left_out: videos.len(),
+        lists: videos.iter().any(|v| urls::is_video_list(v)),
         files: RefCell::new(files),
         _count: (how == Show::Guarded).then(Token::new),
         queues: RefCell::default(),

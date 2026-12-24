@@ -141,6 +141,11 @@ fn proxy_template() -> Template {
         .label(-1, "&Password", (141, 119, 100, 9))
         .edit(16, ES_PASSWORD as u32, (141, 130, 112, 14))
         .para(17, (19, 150, 234, 18))
+        .label(
+            -1,
+            "FTP downloads do not go through the proxy.",
+            (7, 176, 256, 9),
+        )
 }
 fn logins_template() -> Template {
     head("Saved logins")

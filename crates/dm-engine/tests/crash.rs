@@ -28,7 +28,9 @@ fn child_process() {
     let e = dm_engine::start(cfg, Arc::new(|| {})).unwrap();
     e.send(Command::SetSettings(test_settings(&root.join("out"))))
         .unwrap();
-    match e.initial_state().downloads.first() {
+    let first = e.initial_state().downloads.first().cloned();
+    println!("\n@have {}", first.as_ref().map_or(0, |d| d.downloaded));
+    match first {
         Some(d) if d.status == Status::Complete => {
             println!("\n@done");
             return;
@@ -79,6 +81,19 @@ fn child_process() {
     }
 }
 
+/// Bytes in the segment files, all written by the engine and none twice.
+fn on_disk(root: &std::path::Path) -> u64 {
+    let Ok(all) = std::fs::read_dir(root.join("data/downloads/1")) else {
+        return 0;
+    };
+    all.filter_map(|e| {
+        let e = e.ok()?;
+        let seg = e.file_name().to_str()?.starts_with("seg-");
+        seg.then(|| e.metadata().ok().map(|m| m.len()))?
+    })
+    .sum()
+}
+
 struct Kill(Child);
 impl Drop for Kill {
     fn drop(&mut self) {
@@ -125,12 +140,14 @@ fn killed_fifty_times() {
     server.set("/x", f);
     let url = server.url("/x");
     let (mut kills, mut in_assembly, mut finished, mut round) = (0, 0, 0, 0);
+    let (mut there, mut again) = (0, 0);
     let t0 = Instant::now();
     while kills < KILLS {
         round += 1;
         let dir = TempDir::new();
         std::fs::create_dir(dir.path().join("out")).unwrap();
         let mut assembling = 0;
+        let mut wrote = 0u64;
         loop {
             assert!(t0.elapsed() < Duration::from_secs(600), "too slow");
             let (mut child, rx) = spawn(&dir, &url);
@@ -145,6 +162,11 @@ fn killed_fifty_times() {
             let ended = loop {
                 let left = deadline.saturating_duration_since(Instant::now());
                 match rx.recv_timeout(left) {
+                    Ok(l) if l.starts_with("@have ") => {
+                        let have: u64 = l[6..].parse().unwrap();
+                        there += wrote;
+                        again += wrote.saturating_sub(have);
+                    }
                     Ok(l) if l == "@up" => {
                         up = true;
                         deadline = Instant::now() + patience;
@@ -173,6 +195,7 @@ fn killed_fifty_times() {
             assert!(up, "the child did not start");
             child.0.kill().unwrap();
             child.0.wait().unwrap();
+            wrote = on_disk(dir.path());
             kills += 1;
         }
         let out = dir.path().join("out");
@@ -191,4 +214,13 @@ fn killed_fifty_times() {
     }
     println!("{kills} kills, {in_assembly} assemblies seen, {finished} files finished");
     assert!(in_assembly >= 3, "assembly was hardly hit");
+    println!("of {there} bytes on disk after the kills, {again} are downloaded again");
+    assert!(there > 5 * SIZE);
+    // The system is still running, so nothing that was written can be lost. Where it cannot be
+    // told that it is (`boot_id`), what was not flushed in the last second or two is.
+    if cfg!(target_os = "macos") {
+        assert_eq!(again, 0);
+    } else {
+        assert!(again < there / 2);
+    }
 }

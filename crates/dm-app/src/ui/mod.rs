@@ -6,6 +6,7 @@ pub mod file_info;
 pub mod handed;
 pub mod main_window;
 pub mod options;
+pub mod page_links;
 pub mod power;
 pub mod progress;
 pub mod prompts;
@@ -17,6 +18,7 @@ pub mod small;
 pub mod tool;
 pub mod tray;
 pub mod video;
+pub mod video_list;
 
 use crate::win32::gdi::Icon;
 use crate::win32::Wnd;
@@ -46,6 +48,8 @@ mod tests {
             ("properties video", super::properties::template(true)),
             ("refresh", super::refresh::template()),
             ("video", super::video::template()),
+            ("video list", super::video_list::template()),
+            ("page links", super::page_links::template()),
         ];
         v.extend(super::small::templates());
         v.extend(super::progress::templates());

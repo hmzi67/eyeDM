@@ -4,6 +4,8 @@ use crate::state::Env;
 use crate::worker::{judge, Asked, Verdict};
 use crate::{filename, settings};
 use dm_api::{Credentials, EngineError, ProbeInfo};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use url::Url;
 
 pub fn probe(
@@ -13,6 +15,7 @@ pub fn probe(
     referer: Option<&str>,
     own: Option<&Credentials>,
     browser: &Browser,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<ProbeInfo, EngineError> {
     let saved = |u: &Url| env.saved(u);
     let mut asked = Asked {
@@ -31,6 +34,8 @@ pub fn probe(
                 if_range: None,
                 own,
                 saved: &saved,
+                logins: &env.logins,
+                cancel,
             },
         )
         .map_err(|e| match e {

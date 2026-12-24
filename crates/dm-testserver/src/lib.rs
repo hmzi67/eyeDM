@@ -1,6 +1,9 @@
-//! Small HTTP server that misbehaves on request. Listens on 127.0.0.1 only.
+//! Small HTTP and FTP servers that misbehave on request. They listen on 127.0.0.1 only.
 //! For tests and hand testing; not for real use.
-use std::collections::{HashMap, VecDeque};
+mod ftp;
+pub use ftp::{Cut, FtpServer};
+use sha2::{Digest as _, Sha256};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -43,6 +46,25 @@ pub enum Length {
     Close,
 }
 
+/// How a path with `auth` asks for its login.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    Basic,
+    /// With SHA-256.
+    Digest {
+        /// Without: the form of RFC 2069.
+        qop: bool,
+        /// Offer (and accept) Basic as well.
+        basic: bool,
+        /// So many requests, then a new nonce. 0: it lasts.
+        uses: usize,
+        /// Say so when a nonce is too old.
+        stale: bool,
+    },
+    /// This challenge, which nothing satisfies.
+    Other(&'static str),
+}
+
 /// How one path behaves.
 #[derive(Clone, Debug)]
 pub struct Resource {
@@ -63,10 +85,9 @@ pub struct Resource {
     pub drop_after: Option<(u64, u32)>,
     /// Send nothing more after this many body bytes, but keep the connection open.
     pub stall_after: Option<u64>,
-    /// Basic credentials.
+    /// User and password.
     pub auth: Option<(String, String)>,
-    /// Answer 401 without offering Basic.
-    pub digest_only: bool,
+    pub ask: Ask,
     /// 403 unless the Cookie header has this pair.
     pub cookie: Option<String>,
     /// 403 unless the User-Agent starts like this.
@@ -112,7 +133,7 @@ impl Resource {
             drop_after: None,
             stall_after: None,
             auth: None,
-            digest_only: false,
+            ask: Ask::Basic,
             cookie: None,
             user_agent: None,
             referer: None,
@@ -146,7 +167,9 @@ pub struct Logged {
     pub range: Option<String>,
     pub if_range: Option<String>,
     pub referer: Option<String>,
+    /// Of a CONNECT request, the Proxy-Authorization.
     pub authorization: Option<String>,
+    pub proxy_authorization: Option<String>,
     pub cookie: Option<String>,
     pub user_agent: Option<String>,
 }
@@ -161,7 +184,12 @@ struct Shared {
     peak: AtomicUsize,
     /// `Some(None)`: a proxy for everyone; `Some(Some(..))`: with credentials.
     proxy: Mutex<Option<Option<(String, String)>>>,
+    refuse_tunnels: AtomicBool,
+    forwarded: AtomicUsize,
+    tunnels: AtomicUsize,
     generation: AtomicU64,
+    /// The number of the current nonce, and the counters seen with it, by client.
+    nonce: Mutex<(u32, HashSet<String>)>,
 }
 
 pub struct TestServer {
@@ -233,9 +261,18 @@ impl TestServer {
     pub fn peak(&self) -> usize {
         self.shared.peak.load(Ordering::Relaxed)
     }
-    /// Also act as a CONNECT proxy (to this PC only).
+    /// Also act as a proxy (to this PC only), by CONNECT and for whole http:// addresses.
     pub fn enable_proxy(&self, credentials: Option<(String, String)>) {
         *lock(&self.shared.proxy) = Some(credentials);
+    }
+    /// From now on CONNECT is refused to any port but 443 and 8443, as many proxies do.
+    pub fn refuse_tunnels(&self) {
+        self.shared.refuse_tunnels.store(true, Ordering::Relaxed);
+    }
+    /// Requests passed on as a proxy: with the whole address, and by CONNECT.
+    pub fn proxied(&self) -> (usize, usize) {
+        let n = |x: &AtomicUsize| x.load(Ordering::Relaxed);
+        (n(&self.shared.forwarded), n(&self.shared.tunnels))
     }
 }
 
@@ -334,9 +371,10 @@ fn serve(s: &Shared, mut c: TcpStream) -> io::Result<()> {
                 "authorization"
             })
             .map(Into::into),
+        proxy_authorization: r.get("proxy-authorization").map(Into::into),
     });
-    if is_connect {
-        return tunnel(s, c, &r);
+    if is_connect || r.target.starts_with("http://") {
+        return pass_on(s, c, &r);
     }
     respond(s, &mut c, &r)?;
     // Let the client read everything before the connection goes away.
@@ -347,7 +385,7 @@ fn serve(s: &Shared, mut c: TcpStream) -> io::Result<()> {
     Ok(())
 }
 
-fn tunnel(s: &Shared, mut c: TcpStream, r: &Req) -> io::Result<()> {
+fn pass_on(s: &Shared, mut c: TcpStream, r: &Req) -> io::Result<()> {
     let conf = lock(&s.proxy).clone();
     let refuse = |c: &mut TcpStream, line: &str| {
         write!(
@@ -366,22 +404,43 @@ fn tunnel(s: &Shared, mut c: TcpStream, r: &Req) -> io::Result<()> {
             );
         }
     }
-    let port = match r.target.rsplit_once(':') {
+    let whole = r.target.strip_prefix("http://");
+    let (host, path) = match whole {
+        Some(t) => t.split_at(t.find('/').unwrap_or(t.len())),
+        None => (&*r.target, ""),
+    };
+    let port = match host.rsplit_once(':') {
         Some(("127.0.0.1" | "localhost", p)) => p.parse::<u16>().ok(),
         _ => None,
     };
     let Some(port) = port else {
         return refuse(&mut c, "403 Forbidden");
     };
-    let up = TcpStream::connect(("127.0.0.1", port))?;
-    write!(c, "HTTP/1.1 200 Connection established\r\n\r\n")?;
+    if whole.is_none() && !matches!(port, 443 | 8443) && s.refuse_tunnels.load(Ordering::Relaxed) {
+        return refuse(&mut c, "403 Forbidden");
+    }
+    let Ok(mut up) = TcpStream::connect(("127.0.0.1", port)) else {
+        return refuse(&mut c, "502 Bad Gateway");
+    };
+    if whole.is_some() {
+        s.forwarded.fetch_add(1, Ordering::Relaxed);
+        write!(up, "{} {path} HTTP/1.1\r\n", r.method)?;
+        for (k, v) in &r.headers {
+            if !k.to_ascii_lowercase().starts_with("proxy-") {
+                write!(up, "{k}: {v}\r\n")?;
+            }
+        }
+        write!(up, "\r\n")?;
+    } else {
+        s.tunnels.fetch_add(1, Ordering::Relaxed);
+        write!(c, "HTTP/1.1 200 Connection established\r\n\r\n")?;
+    }
     c.set_read_timeout(None)?;
     let (mut c2, mut up2) = (c.try_clone()?, up.try_clone()?);
     let back = std::thread::spawn(move || {
         let _ = io::copy(&mut up2, &mut c2);
         let _ = c2.shutdown(Shutdown::Both);
     });
-    let mut up = up;
     let _ = io::copy(&mut c, &mut up);
     let _ = up.shutdown(Shutdown::Both);
     let _ = back.join();
@@ -446,6 +505,78 @@ fn parse_range(v: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
     Some(if r.0 < r.1 { Ok(r) } else { Err(()) })
 }
 
+/// Checks the login. The error is the header lines that ask for it.
+fn admit(s: &Shared, res: &Resource, r: &Req) -> Result<(), String> {
+    let Some((user, password)) = &res.auth else {
+        return Ok(());
+    };
+    let sent = r.get("authorization").unwrap_or("");
+    let is_basic = sent == basic(user, password);
+    let ask_basic = "WWW-Authenticate: Basic realm=\"test realm\"\r\n";
+    let (qop, both, uses, stale) = match &res.ask {
+        Ask::Basic if is_basic => return Ok(()),
+        Ask::Basic => return Err(ask_basic.into()),
+        Ask::Other(o) => return Err(format!("WWW-Authenticate: {o}\r\n")),
+        Ask::Digest { basic: true, .. } if is_basic => return Ok(()),
+        Ask::Digest {
+            qop,
+            basic,
+            uses,
+            stale,
+        } => (*qop, *basic, *uses, *stale),
+    };
+    let realm = "test \"realm\"";
+    let hash = |t: String| -> String {
+        let h = Sha256::digest(t.as_bytes());
+        h.iter().map(|b| format!("{b:02x}")).collect()
+    };
+    // No value in these tests has a comma.
+    let sent: HashMap<&str, String> = sent
+        .strip_prefix("Digest ")
+        .unwrap_or("")
+        .split(", ")
+        .filter_map(|p| p.split_once('='))
+        .map(|(k, v)| (k, v.trim_matches('"').replace("\\\"", "\"")))
+        .collect();
+    let get = |k: &str| sent.get(k).cloned().unwrap_or_default();
+    let (nonce, nc) = (get("nonce"), get("nc"));
+    let who = hash(format!("{user}:{realm}:{password}"));
+    let what = hash(format!("{}:{}", r.method, r.target));
+    let middle = match qop {
+        true => format!("{nc}:{}:auth:", get("cnonce")),
+        false => String::new(),
+    };
+    let right = get("response") == hash(format!("{who}:{nonce}:{middle}{what}"))
+        && get("uri") == r.target
+        && get("username") == *user
+        && get("opaque") == "a==";
+    let mut now = lock(&s.nonce);
+    let known = nonce == format!("n{}", now.0);
+    // Without qop nothing is counted. A counter seen before could be a replay.
+    if right && known && (!qop || now.1.insert(nc + &get("cnonce"))) {
+        if uses > 0 && now.1.len() >= uses {
+            *now = (now.0 + 1, HashSet::new());
+        }
+        return Ok(());
+    }
+    let mut ask = format!(
+        "WWW-Authenticate: Digest realm=\"test \\\"realm\\\"\", nonce=\"n{}\", \
+         algorithm=SHA-256, opaque=\"a==\"",
+        now.0
+    );
+    if qop {
+        ask += ", qop=\"auth, auth-int\"";
+    }
+    if stale && right && !known {
+        ask += ", stale=true";
+    }
+    ask += "\r\n";
+    Err(match both {
+        true => format!("{ask_basic}{ask}"),
+        false => ask,
+    })
+}
+
 struct Counted<'a>(&'a Shared, String);
 impl Drop for Counted<'_> {
     fn drop(&mut self) {
@@ -481,14 +612,8 @@ fn respond(s: &Shared, c: &mut TcpStream, r: &Req) -> io::Result<()> {
     if let Some((status, after)) = res.errors.front() {
         return simple(c, *status, &retry(*after), "error\n");
     }
-    if let Some((u, p)) = &res.auth {
-        if r.get("authorization") != Some(&*basic(u, p)) {
-            let kind = match res.digest_only {
-                true => "Digest realm=\"test realm\", nonce=\"1\"",
-                false => "Basic realm=\"test realm\"",
-            };
-            return simple(c, 401, &format!("WWW-Authenticate: {kind}\r\n"), "who?\n");
-        }
+    if let Err(offers) = admit(s, &res, r) {
+        return simple(c, 401, &offers, "who?\n");
     }
     if res.method.is_some_and(|m| m != r.method) {
         return simple(c, 405, "", "not this way\n");

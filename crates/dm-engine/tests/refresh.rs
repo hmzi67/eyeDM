@@ -151,14 +151,8 @@ fn while_it_runs() {
     refresh(&r, id, to(&r, "/new"));
     r.complete(from, id);
     r.check("a.bin", 1, SIZE);
-    let late: Vec<_> = r.server.log();
-    let new: Vec<_> = late.iter().filter(|l| l.path == "/new").collect();
-    assert!(!new.is_empty());
-    assert!(new.iter().all(|l| !l
-        .range
-        .as_deref()
-        .unwrap_or("bytes=0-")
-        .starts_with("bytes=0-")));
+    assert!(r.server.log().iter().any(|l| l.path == "/new"));
+    assert!(!r.starts().contains(&0), "{:?}", r.starts());
 }
 
 /// A login typed for one site stays there; one for the same site goes on working.
@@ -232,7 +226,7 @@ fn what_is_refused_changes_nothing() {
         &r,
         id,
         RequestSpec {
-            url: "ftp://a.test/x".into(),
+            url: "ftps://a.test/x".into(),
             ..Default::default()
         },
     );

@@ -1,5 +1,6 @@
 //! State shared between the manager, one download's coordinator and its connections.
-use crate::formats::{Choice, Direct};
+use crate::digest::Logins;
+use crate::formats::{wish_label, Choice, Direct};
 use crate::http::{Browser, ProxyConf};
 use crate::limiter::Limiter;
 use crate::splitter::{Seg, Table};
@@ -19,6 +20,7 @@ pub struct Env {
     settings: Mutex<Arc<Settings>>,
     /// Key "proxy" or a `site_key`.
     pub secrets: Mutex<HashMap<String, Credentials>>,
+    pub logins: Logins,
     pub global: Limiter,
     /// Downloads running now, of any kind.
     pub running: AtomicUsize,
@@ -43,6 +45,7 @@ impl Env {
             global: Limiter::new(settings.speed_limit),
             settings: Mutex::new(Arc::new(settings)),
             secrets: Mutex::new(secrets),
+            logins: Logins::default(),
             running: AtomicUsize::new(0),
             video,
             direct: Mutex::default(),
@@ -163,6 +166,9 @@ pub struct Core {
     pub rate: u64,
     /// Data was flushed that the state file does not know of yet.
     pub unsaved: bool,
+    /// What there was when this run began has not been compared with the server's file yet,
+    /// and the server has not said either that it is still the same.
+    pub unproven: bool,
     /// Used instead of the one on record, which must not hold it.
     pub address: Option<String>,
     /// Longest stretch to ask for at once.
@@ -286,6 +292,7 @@ impl Shared {
                 received: 0,
                 rate: 0,
                 unsaved: false,
+                unproven: false,
                 address: None,
                 piece: None,
                 children: Vec::new(),
@@ -325,7 +332,13 @@ impl Shared {
         let (downloaded, size) = c.amount();
         let choice = r.video.as_ref().and_then(|v| Choice::parse(&v.choice));
         DownloadInfo {
-            video: choice.map(|c| c.label()),
+            video: r
+                .video
+                .as_ref()
+                .and_then(|v| v.wish)
+                .map(wish_label)
+                .or(choice.map(|c| c.label())),
+            live: r.video.as_ref().is_some_and(|v| v.live),
             id: self.id,
             url: c.page.as_ref().map_or(&r.url, |p| &p.url).clone(),
             referer: r.referer.clone(),

@@ -2,14 +2,14 @@
 use dm_api::{Category, CategoryRule, Credentials, Secret};
 use url::Url;
 
-/// Returns the normalised address if it is a usable http(s) one.
+/// Returns the normalised address if it is a usable http, https or ftp one.
 pub fn parse(s: &str) -> Option<String> {
     let s = s.trim();
     if s.is_empty() || s.len() > 32 * 1024 || s.contains(char::is_whitespace) {
         return None;
     }
     let u = Url::parse(s).ok()?;
-    (matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty()))
+    (matches!(u.scheme(), "http" | "https" | "ftp") && u.host_str().is_some_and(|h| !h.is_empty()))
         .then(|| u.into())
 }
 /// Like `parse`, but accepts "example.com/file.zip" typed without a scheme.
@@ -154,14 +154,16 @@ pub fn category_of(name: &str, rules: &[CategoryRule]) -> Category {
         .map_or(Category::General, |r| r.category)
 }
 
-/// Every distinct http(s) address in a piece of text, in order.
+/// Every distinct http, https or ftp address in a piece of text, in order.
 pub fn extract(text: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut seen = std::collections::HashSet::new();
     let split = |c: char| c.is_whitespace() || "\"'<>`|".contains(c);
     for w in text.split(split) {
         let l = w.to_ascii_lowercase();
-        let Some(at) = [l.find("http://"), l.find("https://")]
+        // "sftp://" is another thing.
+        let ftp = l.find("ftp://").filter(|n| !l[..*n].ends_with('s'));
+        let Some(at) = [l.find("http://"), l.find("https://"), ftp]
             .into_iter()
             .flatten()
             .min()
@@ -184,11 +186,19 @@ pub fn extract(text: &str) -> Vec<String> {
     }
     out
 }
-/// The page of a YouTube video, as docs/VIDEO.md writes it, for any address of one. There the
-/// page itself is never what the user wants to save.
+/// The page of a YouTube video, as docs/VIDEO.md writes it, for any address of one, and the address
+/// of a stream's playlist (HLS, DASH) as it is. What is there is never what the user wants to save.
 pub fn video_page(url: &str) -> Option<String> {
     let u = Url::parse(url).ok()?;
-    if !matches!(u.scheme(), "http" | "https") || u.port().is_some() {
+    if !matches!(u.scheme(), "http" | "https") {
+        return None;
+    }
+    let stream = u.path().to_ascii_lowercase();
+    // yt-dlp is not given logins, so one with a login stays a file.
+    if (stream.ends_with(".m3u8") || stream.ends_with(".mpd")) && u.username().is_empty() {
+        return Some(split_login(url).0);
+    }
+    if u.port().is_some() {
         return None;
     }
     let h = u.host_str()?;
@@ -200,14 +210,27 @@ pub fn video_page(url: &str) -> Option<String> {
         }
         (
             "youtube.com" | "www.youtube.com" | "m.youtube.com" | "www.youtube-nocookie.com",
-            ["shorts" | "embed", id],
+            ["shorts" | "embed" | "live", id],
         ) => id.to_string(),
         _ => return None,
     };
     let ok = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
-    // An embedded playlist has this word in the place of the video.
-    (id.len() == 11 && id.bytes().all(ok) && id != "videoseries")
+    // Embedded playlists and channels have these words in the place of the video.
+    (id.len() == 11 && id.bytes().all(ok) && id != "videoseries" && id != "live_stream")
         .then(|| format!("https://www.youtube.com/watch?v={id}"))
+}
+/// Is this the address of a YouTube playlist, and not of one video in it?
+pub fn is_video_list(url: &str) -> bool {
+    let u = Url::parse(url).ok().filter(|u| u.port().is_none());
+    u.is_some_and(|u| {
+        matches!(u.scheme(), "http" | "https")
+            && matches!(
+                u.host_str(),
+                Some("youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com")
+            )
+            && u.path().trim_end_matches('/') == "/playlist"
+            && u.query_pairs().any(|(k, v)| k == "list" && !v.is_empty())
+    })
 }
 /// Clipboard text that is exactly one address.
 pub fn single(text: &str) -> Option<String> {
@@ -218,7 +241,7 @@ pub fn single(text: &str) -> Option<String> {
 pub fn worth_offering(text: &str, rules: &[CategoryRule]) -> Option<String> {
     let u = single(text)?;
     let known = category_of(&guess_name(&u), rules) != Category::General;
-    (known || video_page(&u).is_some()).then_some(u)
+    (known || video_page(&u).is_some() || is_video_list(&u)).then_some(u)
 }
 
 /// File types as people type them: "zip, *.rar .7z".
@@ -314,9 +337,11 @@ mod tests {
     #[test]
     fn schemes() {
         assert!(parse("https://a.test/x").is_some());
+        assert_eq!(parse("FTP://a.test/x").as_deref(), Some("ftp://a.test/x"));
         for s in [
             "",
-            "ftp://a/x",
+            "sftp://a/x",
+            "ftp://",
             "javascript:alert(1)",
             "file:///c:/x",
             "a b",
@@ -330,7 +355,7 @@ mod tests {
             Some("https://example.com/a.zip")
         );
         assert_eq!(parse_typed("hello"), None);
-        assert_eq!(parse_typed("ftp://example.com/a"), None);
+        assert!(parse_typed("ftp://example.com/a").is_some());
     }
     #[test]
     fn names() {
@@ -369,13 +394,14 @@ mod tests {
     #[test]
     fn extraction() {
         let t = "See http://a.test/1.zip, (https://a.test/2.zip) and <a href=\"http://a.test/3_(x).zip\">\n\
-                 http://a.test/1.zip ftp://no/ nothttp HTTPS://A.test/4";
+                 http://a.test/1.zip ftp://a.test/5 sftp://no/ nothttp HTTPS://A.test/4";
         assert_eq!(
             extract(t),
             [
                 "http://a.test/1.zip",
                 "https://a.test/2.zip",
                 "http://a.test/3_(x).zip",
+                "ftp://a.test/5",
                 "https://a.test/4"
             ]
         );
@@ -391,7 +417,7 @@ mod tests {
         assert!(worth_offering("https://a.test/x.zip", &rules()).is_some());
         for t in [
             "see https://a.test/x.zip",
-            "ftp://a.test/x.zip",
+            "sftp://a.test/x.zip",
             "https://a.test/x.zip https://a.test/y.zip",
             "",
         ] {
@@ -410,12 +436,17 @@ mod tests {
             "https://m.youtube.com/watch/?v=aqz-KE-bpKQ",
             "https://youtu.be/aqz-KE-bpKQ?si=abc",
             "https://www.youtube.com/shorts/aqz-KE-bpKQ",
+            "https://www.youtube.com/live/aqz-KE-bpKQ?si=abc",
             "https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ?rel=0",
         ] {
             let want = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
             assert_eq!(video_page(s).as_deref(), Some(want), "{s}");
         }
+        let stream = "http://a.test:81/Live/x.M3U8?token=1";
+        assert_eq!(video_page(stream).as_deref(), Some(stream));
         for s in [
+            "https://me:pw@a.test/x.m3u8",
+            "https://a.test/m3u8",
             "https://www.youtube.com/",
             "https://www.youtube.com/watch",
             "https://www.youtube.com/watch?v=short",
@@ -423,12 +454,18 @@ mod tests {
             "https://www.youtube.com/playlist?list=PL1",
             "https://www.youtube.com/@channel/videos",
             "https://www.youtube.com/embed/videoseries?list=PL1",
+            "https://www.youtube.com/embed/live_stream?channel=UC1",
             "https://youtube.com.evil.test/watch?v=aqz-KE-bpKQ",
             "https://notyoutube.com/watch?v=aqz-KE-bpKQ",
             "ftp://youtu.be/aqz-KE-bpKQ",
             "youtu.be",
         ] {
             assert_eq!(video_page(s), None, "{s}");
+            assert_eq!(is_video_list(s), s.contains("/playlist?"), "{s}");
         }
+        assert!(!is_video_list(
+            "https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PL1"
+        ));
+        assert!(!is_video_list("https://evil.test/playlist?list=PL1"));
     }
 }

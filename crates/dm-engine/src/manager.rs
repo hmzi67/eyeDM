@@ -6,7 +6,7 @@ use crate::state::{proxy_key, seal_page, site_key, Env, Shared, Trial};
 use crate::store::{self, *};
 use crate::util::{disk_err, lock, now_ms};
 use crate::ytdlp::{self, Work};
-use crate::{dpapi, filename, http, probe, queue, settings, winfs, VideoTools};
+use crate::{dpapi, filename, http, links, probe, queue, settings, winfs, VideoTools};
 use dm_api::browser::{header_ok, MAX_COOKIES, MAX_COOKIE_HEADER, MAX_TITLE, MAX_USER_AGENT};
 use dm_api::*;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -20,6 +20,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_millis(250);
+/// Marks the qualities of a broadcast on their way through the interface.
+const LIVE: &str = "|live";
 /// Downloads running at once over all queues; more wait as `Queued`.
 const MAX_RUNNING: usize = 32;
 const MAX_DESCRIPTION: usize = 4096;
@@ -32,10 +34,22 @@ enum Msg {
     Accepted(u64),
     Ended(u64, u64, Outcome),
     Probed(RequestId, u64, Result<ProbeInfo, EngineError>),
+    PageRead(RequestId, u64, Result<PageLinks, EngineError>),
     VideoProbed(RequestId, u64, Result<VideoInfo, EngineError>),
+    VideoListProbed(RequestId, u64, Result<VideoList, EngineError>),
     ToolUpdated(RequestId, Result<String, EngineError>),
     Shutdown,
 }
+
+type Look<T> = fn(
+    &Env,
+    &ureq::Agent,
+    &url::Url,
+    Option<&str>,
+    Option<&Credentials>,
+    &http::Browser,
+    &Arc<AtomicBool>,
+) -> Result<T, EngineError>;
 
 /// What the interface can read without asking the manager thread.
 struct View {
@@ -173,6 +187,23 @@ impl Item {
     }
     fn status(&self) -> Status {
         lock(&self.shared.core).rec.status.clone()
+    }
+    /// `false` if it is not one.
+    fn end_recording(&self) -> bool {
+        let c = lock(&self.shared.core);
+        let v = c.rec.video.as_ref().filter(|v| v.live);
+        v.inspect(|v| v.over.store(true, Ordering::Release))
+            .is_some()
+    }
+    /// Something was recorded, and then EyeDM ended.
+    fn unfinished_recording(&self) -> bool {
+        let c = lock(&self.shared.core);
+        let live = c.rec.video.as_ref().is_some_and(|v| v.live);
+        let data = || {
+            let dir = crate::video::folder(&self.shared.folder);
+            c.rec.assembly.is_some() || crate::video::live::recorded(&dir).is_some()
+        };
+        live && c.rec.status != Status::Complete && data()
     }
     /// Only while nothing runs. The data stays; it is compared with what the new address sends.
     fn take_fresh(&mut self) {
@@ -366,7 +397,9 @@ pub fn start(
                         rec.status = Status::Stopped;
                     }
                 }
-                items.insert(id, Item::new(Shared::new(folder, rec, table)));
+                let mut i = Item::new(Shared::new(folder, rec, table));
+                i.waiting = i.unfinished_recording();
+                items.insert(id, i);
             }
             // An empty folder is left by a crash while adding or deleting.
             Err(EngineError::NotFound) => {
@@ -460,7 +493,9 @@ impl Manager {
                 i.after = After::Nothing;
             }
             if let Some(r) = &i.run {
+                // Not finished now: that may take long, and the next start does it.
                 r.stop();
+                i.end_recording();
             }
         }
         let t0 = Instant::now();
@@ -498,10 +533,22 @@ impl Manager {
                     self.view.emit(Event::ProbeDone { req, result });
                 }
             }
+            Msg::PageRead(req, no, result) => {
+                if self.probes.get(&req).is_some_and(|p| p.no == no) {
+                    self.probes.remove(&req);
+                    self.view.emit(Event::PageRead { req, result });
+                }
+            }
             Msg::VideoProbed(req, no, result) => {
                 if self.probes.get(&req).is_some_and(|p| p.no == no) {
                     self.probes.remove(&req);
                     self.view.emit(Event::VideoProbed { req, result });
+                }
+            }
+            Msg::VideoListProbed(req, no, result) => {
+                if self.probes.get(&req).is_some_and(|p| p.no == no) {
+                    self.probes.remove(&req);
+                    self.view.emit(Event::VideoListProbed { req, result });
                 }
             }
             Msg::ToolUpdated(req, result) => {
@@ -661,6 +708,9 @@ impl Manager {
         }
         i.run_no = no;
         i.stopping = false;
+        if let Some(v) = &mut lock(&i.shared.core).rec.video {
+            v.over = Arc::default();
+        }
         i.after = After::Nothing;
         let (a, b, l) = (self.tx.clone(), self.tx.clone(), self.tx.clone());
         let r = download::start(
@@ -760,7 +810,12 @@ impl Manager {
                 i.after = after;
             }
             i.stopping = true;
-            r.stop();
+            // A recording ends by that and is kept, unless it is to go.
+            let ends = matches!(i.after, After::Nothing | After::Requeue);
+            if !(ends && i.end_recording()) {
+                r.stop();
+                i.end_recording();
+            }
             return;
         }
         let status = i.status();
@@ -1015,6 +1070,21 @@ impl Manager {
     fn command(&mut self, c: Command) {
         match c {
             Command::ProbeVideo { req, page } => self.probe_video(req, page),
+            Command::ProbeVideoList { req, page } => self.probe_video_list(req, page),
+            Command::AddVideoList { req, list } => {
+                let now = list.start == StartMode::Now;
+                let result = self.add_video_list(list);
+                let ok = result.is_ok();
+                self.view.emit(Event::VideoListAdded { req, result });
+                if now && ok {
+                    // Not `start_queue`: what was stopped there or has failed stays so.
+                    if let Some(q) = self.queues.get_mut(&0) {
+                        q.info.running = true;
+                    }
+                    self.queues_changed();
+                }
+            }
+            Command::ReadPage { req, request } => self.read_page(req, request),
             Command::UpdateVideoTool(req) => self.update_tool(req),
             Command::AddVideo { req, item } => {
                 let start = item.start;
@@ -1255,50 +1325,58 @@ impl Manager {
     }
 
     fn probe(&mut self, req: RequestId, r: RequestSpec) {
-        let go = || -> Result<Probe, EngineError> {
-            let c = check_request(&r)?;
-            let browser = http::Browser::new(&c.cookies, c.user_agent.as_deref());
-            let cancel = Arc::new(AtomicBool::new(false));
-            let proxy = self.env.proxy();
-            let agent = http::make_agent(proxy.as_ref(), self.env.read_timeout(), cancel.clone())?;
-            self.counter += 1;
-            let no = self.counter;
-            let (env, a, tx) = (self.env.clone(), agent, self.tx.clone());
-            std::thread::Builder::new()
-                .name("probe".into())
-                .spawn(move || {
-                    let r = catch_unwind(AssertUnwindSafe(|| {
-                        probe::probe(
-                            &env,
-                            &a,
-                            &c.url,
-                            c.referer.as_deref(),
-                            c.credentials.as_ref(),
-                            &browser,
-                        )
-                    }))
-                    .unwrap_or_else(|_| Err(EngineError::Io("internal error".into())));
-                    let _ = tx.send(Msg::Probed(req, no, r));
-                })
-                .map_err(|e| EngineError::Io(e.to_string()))?;
-            Ok(Probe {
-                no,
-                cancel,
-                video: false,
-            })
-        };
-        let mut go = go;
-        match go() {
-            Ok(p) => {
-                if let Some(old) = self.probes.insert(req, p) {
-                    old.cancel.store(true, Ordering::Release);
-                }
-            }
-            Err(e) => self.view.emit(Event::ProbeDone {
+        if let Err(e) = self.look(req, r, probe::probe, Msg::Probed) {
+            self.view.emit(Event::ProbeDone {
                 req,
                 result: Err(e),
-            }),
+            });
         }
+    }
+
+    fn read_page(&mut self, req: RequestId, r: RequestSpec) {
+        if let Err(e) = self.look(req, r, links::read, Msg::PageRead) {
+            self.view.emit(Event::PageRead {
+                req,
+                result: Err(e),
+            });
+        }
+    }
+
+    /// Asks a server with `f` on a thread of its own, until `CancelProbe`.
+    fn look<T: Send + 'static>(
+        &mut self,
+        req: RequestId,
+        r: RequestSpec,
+        f: Look<T>,
+        done: fn(RequestId, u64, Result<T, EngineError>) -> Msg,
+    ) -> Result<(), EngineError> {
+        let c = check_request(&r)?;
+        let browser = http::Browser::new(&c.cookies, c.user_agent.as_deref());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let proxy = self.env.proxy();
+        let agent = http::make_agent(proxy.as_ref(), self.env.read_timeout(), cancel.clone())?;
+        self.counter += 1;
+        let no = self.counter;
+        let (env, tx, stop) = (self.env.clone(), self.tx.clone(), cancel.clone());
+        std::thread::Builder::new()
+            .name("probe".into())
+            .spawn(move || {
+                let (referer, own) = (c.referer.as_deref(), c.credentials.as_ref());
+                let go = || f(&env, &agent, &c.url, referer, own, &browser, &stop);
+                let r = catch_unwind(AssertUnwindSafe(go))
+                    .unwrap_or_else(|_| Err(EngineError::Io("internal error".into())));
+                let _ = tx.send(done(req, no, r));
+            })
+            .map_err(|e| EngineError::Io(e.to_string()))?;
+        let p = Probe {
+            no,
+            cancel,
+            video: false,
+        };
+        if let Some(old) = self.probes.insert(req, p) {
+            old.cancel.store(true, Ordering::Release);
+        }
+        Ok(())
     }
 
     fn added(&mut self, req: RequestId, start: StartMode, r: Result<u64, EngineError>) {
@@ -1331,42 +1409,63 @@ impl Manager {
         Ok(())
     }
 
+    /// Asks yt-dlp about a page; `answer` makes the message for what `ask` finds out.
+    fn ask_about<T: 'static>(
+        &mut self,
+        req: RequestId,
+        page: VideoPage,
+        ask: impl FnOnce(&Env, VideoPage, &Work, &AtomicBool) -> Result<T, EngineError> + Send + 'static,
+        answer: fn(RequestId, u64, Result<T, EngineError>) -> Msg,
+    ) -> Result<(), EngineError> {
+        let page = check_page(page)?;
+        if self.updating.is_some() {
+            return Err(EngineError::InvalidState);
+        }
+        self.counter += 1;
+        let no = self.counter;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (env, tx, c) = (self.env.clone(), self.tx.clone(), cancel.clone());
+        let dir = helper_dir(&self.root).join(no.to_string());
+        self.help(move || {
+            let r = catch_unwind(AssertUnwindSafe(|| ask(&env, page, &Work(&dir), &c)))
+                .unwrap_or_else(|_| Err(EngineError::Io("internal error".into())));
+            let _ = store::remove_dir(&dir);
+            let _ = tx.send(answer(req, no, r));
+        })?;
+        let p = Probe {
+            no,
+            cancel,
+            video: true,
+        };
+        if let Some(old) = self.probes.insert(req, p) {
+            old.cancel.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+
     fn probe_video(&mut self, req: RequestId, page: VideoPage) {
-        let r = check_page(page).and_then(|page| {
-            if self.updating.is_some() {
-                return Err(EngineError::InvalidState);
-            }
-            self.counter += 1;
-            let no = self.counter;
-            let cancel = Arc::new(AtomicBool::new(false));
-            let (env, tx, c) = (self.env.clone(), self.tx.clone(), cancel.clone());
-            let dir = helper_dir(&self.root).join(no.to_string());
-            self.help(move || {
-                let go = || {
-                    let r = ytdlp::probe(&env, &page, &Work(&dir), &c);
-                    r.and_then(|(v, source)| describe(&env, page, v, source))
-                };
-                let r = catch_unwind(AssertUnwindSafe(go))
-                    .unwrap_or_else(|_| Err(EngineError::Io("internal error".into())));
-                let _ = store::remove_dir(&dir);
-                let _ = tx.send(Msg::VideoProbed(req, no, r));
-            })?;
-            Ok(Probe {
-                no,
-                cancel,
-                video: true,
-            })
-        });
-        match r {
-            Ok(p) => {
-                if let Some(old) = self.probes.insert(req, p) {
-                    old.cancel.store(true, Ordering::Release);
-                }
-            }
-            Err(e) => self.view.emit(Event::VideoProbed {
+        let ask = |env: &Env, page: VideoPage, work: &Work, cancel: &AtomicBool| {
+            let (v, source) = ytdlp::probe(env, &page, work, cancel)?;
+            describe(env, page, v, source)
+        };
+        if let Err(e) = self.ask_about(req, page, ask, Msg::VideoProbed) {
+            self.view.emit(Event::VideoProbed {
                 req,
                 result: Err(e),
-            }),
+            });
+        }
+    }
+
+    fn probe_video_list(&mut self, req: RequestId, page: VideoPage) {
+        let ask = |env: &Env, page: VideoPage, work: &Work, cancel: &AtomicBool| {
+            let l = ytdlp::list(env, &page, work, cancel)?;
+            Ok(describe_list(env, page, l))
+        };
+        if let Err(e) = self.ask_about(req, page, ask, Msg::VideoListProbed) {
+            self.view.emit(Event::VideoListProbed {
+                req,
+                result: Err(e),
+            });
         }
     }
 
@@ -1430,36 +1529,68 @@ impl Manager {
     fn add_video(&mut self, a: AddVideo) -> Result<u64, EngineError> {
         let page = check_page(a.page)?;
         let bad = || EngineError::InvalidInput("video quality".into());
-        let choice = Choice::parse(&a.choice.key).ok_or_else(bad)?;
+        let key = a.choice.key.strip_suffix(LIVE);
+        let live = key.is_some();
+        let choice = Choice::parse(key.unwrap_or(&a.choice.key)).ok_or_else(bad)?;
         if choice.source > page.streams.len() {
             return Err(bad());
         }
         let name = filename::sanitize(&a.file_name).unwrap_or_else(|| "video".into());
         let name = filename::with_ext(&name, &format!(".{}", choice.ext));
         let mut rec = self.new_record(&a.dir, name, a.on_existing, a.start)?;
-        // The whole address only in the sealed part.
-        let mut url = http::parse_url(&page.url)?.0;
-        url.set_path("");
-        url.set_query(None);
-        rec.url = url.to_string();
         rec.category = a.category;
         rec.description = clean_text(&a.description);
-        rec.video = Some(VideoRec {
-            page: seal_page(&page)?,
-            choice: choice.key(),
-            expected: a.choice.size,
-            bytes: 0,
-            size: a.choice.size,
-            totals: BTreeMap::new(),
-            counts: BTreeMap::new(),
-            identity: None,
-            trail: BTreeMap::new(),
-            flushed: BTreeMap::new(),
-            parts: None,
-            ready: None,
-            direct: self.env.direct(&page, &choice).is_some(),
-        });
+        let direct = self.env.direct(&page, &choice).is_some();
+        let v = set_video(&mut rec, &page, &choice)?;
+        let size = a.choice.size.filter(|_| !live);
+        (v.expected, v.size, v.direct, v.live) = (size, size, direct && !live, live);
         self.insert(rec)
+    }
+
+    /// All of them or none, in their order. To be started now, they go to the main queue, which
+    /// runs a few at a time and keeps the rest over a restart.
+    fn add_video_list(&mut self, l: AddVideoList) -> Result<Vec<DownloadId>, EngineError> {
+        if !(1..=formats::MAX_LIST).contains(&l.entries.len()) {
+            return Err(EngineError::InvalidInput("list of videos".into()));
+        }
+        let page = |e: VideoListEntry| {
+            check_page(VideoPage {
+                url: e.url,
+                title: Some(e.title),
+                ..Default::default()
+            })
+        };
+        let pages: Vec<VideoPage> = l.entries.into_iter().map(page).collect::<Result<_, _>>()?;
+        let start = match l.start {
+            StartMode::Now => StartMode::Queue(QueueId(0)),
+            s => s,
+        };
+        let choice = formats::placeholder(l.quality);
+        let mut ids = vec![];
+        for page in pages {
+            // Without an extension until the format is known.
+            let name = file_stem(page.title.as_deref().unwrap_or("video"));
+            let r = self
+                .new_record(&l.dir, name, OnExisting::AutoRename, start)
+                .and_then(|mut rec| {
+                    rec.category = l.category;
+                    set_video(&mut rec, &page, &choice)?.wish = Some(l.quality);
+                    self.insert(rec)
+                });
+            match r {
+                Ok(id) => ids.push(id),
+                Err(e) => {
+                    // Nobody has heard of the others yet.
+                    for i in ids.iter().filter_map(|id| self.items.remove(id)) {
+                        lock(&self.view.live).remove(&i.shared.id);
+                        let _ = store::delete_download(&i.shared.folder);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        ids.iter().for_each(|id| self.changed(*id));
+        Ok(ids.into_iter().map(DownloadId).collect())
     }
 
     /// Checks folder, name and queue. Address and the rest are for the caller to fill in.
@@ -1539,6 +1670,7 @@ impl Manager {
             last_modified: None,
             no_range: false,
             refreshed: false,
+            boot: None,
             clean: true,
             size: None,
             next_seg: 0,
@@ -1688,6 +1820,61 @@ fn title_text(s: &str) -> String {
     s.trim().chars().take(MAX_TITLE).collect()
 }
 
+/// A file name without its extension. Not a path, whatever it looks like.
+fn file_stem(title: &str) -> String {
+    filename::sanitize(&title.replace(['/', '\\'], "_")).unwrap_or_else(|| "video".into())
+}
+
+/// Makes it the record of a new video. The whole address is only in the sealed part.
+fn set_video<'a>(
+    rec: &'a mut Record,
+    page: &VideoPage,
+    choice: &Choice,
+) -> Result<&'a mut VideoRec, EngineError> {
+    let mut url = http::web_url(&page.url)?.0;
+    url.set_path("");
+    url.set_query(None);
+    rec.url = url.to_string();
+    Ok(rec.video.insert(VideoRec {
+        page: seal_page(page)?,
+        choice: choice.key(),
+        expected: None,
+        bytes: 0,
+        size: None,
+        totals: BTreeMap::new(),
+        counts: BTreeMap::new(),
+        identity: None,
+        trail: BTreeMap::new(),
+        flushed: BTreeMap::new(),
+        parts: None,
+        ready: None,
+        direct: false,
+        wish: None,
+        live: false,
+        over: Arc::default(),
+    }))
+}
+
+/// What the interface shows about a playlist.
+fn describe_list(env: &Env, page: VideoPage, l: formats::List) -> VideoList {
+    let title = [l.title, page.title].into_iter().flatten();
+    let title = title.map(|t| title_text(&t)).find(|t| !t.is_empty());
+    let mut entries = l.entries;
+    for (n, e) in (1..).zip(&mut entries) {
+        e.title = title_text(&e.title);
+        if e.title.is_empty() {
+            e.title = format!("video {n}");
+        }
+    }
+    let (_, suggested_dir) = settings::categorize(&env.settings(), "video.mp4");
+    VideoList {
+        title: title.unwrap_or_else(|| "videos".into()),
+        entries,
+        cut: l.cut,
+        suggested_dir,
+    }
+}
+
 /// What the interface shows about a video.
 fn describe(
     env: &Env,
@@ -1703,9 +1890,7 @@ fn describe(
         .map(|t| title_text(&t))
         .find(|t| !t.is_empty())
         .unwrap_or_else(|| "video".into());
-    // Not a path, whatever it looks like.
-    let stem = filename::sanitize(&title.replace(['/', '\\'], "_"));
-    let stem = stem.unwrap_or_else(|| "video".into());
+    let stem = file_stem(&title);
     let name = |ext: &str| {
         filename::sanitize(&format!("{stem}.{ext}")).unwrap_or_else(|| format!("video.{ext}"))
     };
@@ -1714,7 +1899,7 @@ fn describe(
         .found
         .iter()
         .map(|f| VideoChoice {
-            key: f.choice.key(),
+            key: f.choice.key() + if v.live { LIVE } else { "" },
             label: f.choice.label(),
             file_name: name(&f.choice.ext),
             size: f.size,
@@ -1730,13 +1915,14 @@ fn describe(
         choices,
         default_choice,
         suggested_dir,
+        live: v.live,
     })
 }
 
 fn check_page(p: VideoPage) -> Result<VideoPage, EngineError> {
     let bad = |what: &str| EngineError::InvalidInput(what.into());
     // Logins do not go to yt-dlp.
-    let plain = |s: &str| http::parse_url(s).map(|(u, _)| u.to_string());
+    let plain = |s: &str| http::web_url(s).map(|(u, _)| u.to_string());
     if p.streams.len() > MAX_STREAMS {
         return Err(bad("streams"));
     }
@@ -1781,7 +1967,7 @@ fn check_request(r: &RequestSpec) -> Result<Checked, EngineError> {
     let referer = match r.referer.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(s) => {
-            let (u, _) = http::parse_url(s).map_err(|_| bad("referer"))?;
+            let (u, _) = http::web_url(s).map_err(|_| bad("referer"))?;
             Some(u.to_string())
         }
     };
@@ -1790,7 +1976,7 @@ fn check_request(r: &RequestSpec) -> Result<Checked, EngineError> {
     }
     let mut cookies = r.cookies.clone();
     for c in &cookies {
-        if http::parse_url(&c.url).is_err() || !header_ok(&c.header.0, MAX_COOKIE_HEADER) {
+        if http::web_url(&c.url).is_err() || !header_ok(&c.header.0, MAX_COOKIE_HEADER) {
             return Err(bad("cookies"));
         }
     }

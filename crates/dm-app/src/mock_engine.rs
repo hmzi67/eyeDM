@@ -2,7 +2,9 @@
 //! The simulation advances in fixed 100 ms steps and is repeatable for a given seed.
 //!
 //! Words in an address pick a scenario: `notfound`, `auth`, `changed`, `noresume`, `drop`, `unknown`;
-//! for videos see `video_problem`, and `breaks` for one that fails halfway.
+//! for videos see `video_problem`, `breaks` for one that fails halfway, and `onair` for a live one.
+//! `long` makes a playlist or the links of a page too many, `empty` is a page without links, and a
+//! folder with `refuse` in its name takes no playlist.
 use crate::urls;
 use dm_api::*;
 use std::collections::BTreeMap;
@@ -64,10 +66,14 @@ impl Item {
         self.segs.clear();
         self.workers.clear();
         self.info.downloaded = 0;
+        if self.info.live {
+            self.info.size = None;
+        }
     }
     fn total(&self) -> u64 {
         // Unknown sizes still need an end for the simulation.
-        self.info.size.unwrap_or(9_000_000)
+        let end = if self.info.live { 1 << 30 } else { 9_000_000 };
+        self.info.size.unwrap_or(end)
     }
 }
 
@@ -80,6 +86,8 @@ pub struct Sim {
     events: Vec<Event>,
     probes: Vec<(UnixMs, RequestId, Result<ProbeInfo, EngineError>)>,
     video_probes: Vec<(UnixMs, RequestId, Result<VideoInfo, EngineError>)>,
+    lists: Vec<(UnixMs, RequestId, Result<VideoList, EngineError>)>,
+    pages: Vec<(UnixMs, RequestId, Result<PageLinks, EngineError>)>,
     /// Version of the pretended yt-dlp, and when an update that was asked for is there.
     tool: &'static str,
     updates: Vec<(UnixMs, RequestId)>,
@@ -199,6 +207,8 @@ impl Sim {
             events: vec![],
             probes: vec![],
             video_probes: vec![],
+            lists: vec![],
+            pages: vec![],
             tool: "2026.12.12",
             updates: vec![],
             prompts: BTreeMap::new(),
@@ -363,6 +373,7 @@ impl Sim {
                     speed_limit: None,
                     status,
                     video: path.starts_with("watch/").then(|| "1080p MP4".into()),
+                    live: false,
                 },
                 scenario: scenario(&url),
                 segs: vec![],
@@ -473,6 +484,14 @@ impl Sim {
             let (_, req, result) = self.video_probes.remove(n);
             self.events.push(Event::VideoProbed { req, result });
         }
+        while let Some(n) = self.lists.iter().position(|p| p.0 <= now) {
+            let (_, req, result) = self.lists.remove(n);
+            self.events.push(Event::VideoListProbed { req, result });
+        }
+        while let Some(n) = self.pages.iter().position(|p| p.0 <= now) {
+            let (_, req, result) = self.pages.remove(n);
+            self.events.push(Event::PageRead { req, result });
+        }
         while let Some(n) = self.updates.iter().position(|p| p.0 <= now) {
             let (_, req) = self.updates.remove(n);
             self.tool = "2026.12.20";
@@ -569,7 +588,8 @@ impl Sim {
                     }
                     Scenario::NoResume if begun => self.prompt(id, PromptKind::CannotResume),
                     s => {
-                        if i.info.size.is_none() && !i.info.url.contains("unknown") {
+                        let known = !i.info.live && !i.info.url.contains("unknown");
+                        if i.info.size.is_none() && known {
                             i.info.size = fake_size(&i.info.url);
                         }
                         i.info.resumable = Some(i.info.size.is_some() && s != Scenario::NoResume);
@@ -713,6 +733,30 @@ impl Sim {
             Command::CancelProbe(r) => {
                 self.probes.retain(|p| p.1 != r);
                 self.video_probes.retain(|p| p.1 != r);
+                self.lists.retain(|p| p.1 != r);
+                self.pages.retain(|p| p.1 != r);
+            }
+            Command::ProbeVideoList { req, page } => {
+                let r = match video_problem(&page.url, self.tool) {
+                    Some(e) => Err(EngineError::Video(e)),
+                    None => Ok(self.video_list(&page.url)),
+                };
+                self.lists.push((self.now + 1500, req, r));
+            }
+            Command::AddVideoList { req, list } => {
+                let result = self.add_list(list);
+                self.events.push(Event::VideoListAdded { req, result });
+            }
+            Command::ReadPage { req, request } => {
+                let r = match scenario(&request.url) {
+                    _ if request.url.starts_with("ftp:") => Err(EngineError::UnsupportedScheme),
+                    Scenario::NotFound => Err(EngineError::Http { status: 404 }),
+                    Scenario::Auth if request.credentials.is_none() => {
+                        Err(EngineError::AuthRequired)
+                    }
+                    _ => Ok(self.page_links(&request.url)),
+                };
+                self.pages.push((self.now + 900, req, r));
             }
             Command::ProbeVideo { req, page } => {
                 let r = match video_problem(&page.url, self.tool) {
@@ -846,8 +890,10 @@ impl Sim {
                     .map(|i| i.info.id)
                     .collect();
                 for id in ids {
-                    self.withdraw(id);
-                    self.set_status(id, Status::Queued);
+                    if !self.end_recording(id) {
+                        self.withdraw(id);
+                        self.set_status(id, Status::Queued);
+                    }
                 }
             }
             Command::SetSettings(s) => {
@@ -887,6 +933,7 @@ impl Sim {
         const MB: u64 = 1 << 20;
         let title = page.title.clone().unwrap_or("Harbour at dawn".into());
         let name = urls::clean_name(&title);
+        let live = page.url.contains("onair");
         // Label, extension, megabytes, estimated.
         let all = [
             ("2160p60 MKV", "mkv", Some(1840), true),
@@ -899,20 +946,139 @@ impl Sim {
         ];
         VideoInfo {
             title,
-            duration_secs: Some(12 * 60 + 34),
+            duration_secs: (!live).then_some(12 * 60 + 34),
             choices: all
                 .iter()
                 .map(|(label, ext, mb, estimate)| VideoChoice {
                     key: label.to_string(),
                     label: label.to_string(),
                     file_name: format!("{name}.{ext}"),
-                    size: mb.map(|n| n * MB),
-                    size_is_estimate: *estimate,
+                    size: mb.filter(|_| !live).map(|n| n * MB),
+                    size_is_estimate: *estimate && !live,
                     sound_only: *ext == "m4a",
                 })
                 .collect(),
             default_choice: 2,
+            live,
             suggested_dir: self.dir_for(Category::Video),
+        }
+    }
+    fn video_list(&self, url: &str) -> VideoList {
+        let cut = url.contains("long");
+        let some = [
+            ("Harbour at dawn", Some(754)),
+            ("Sea & sky: part 1", Some(3723)),
+            ("Rock pools at low tide", Some(245)),
+            ("Title only", None),
+            ("Harbour at dawn", Some(59)),
+        ];
+        let n = if cut { 500 } else { some.len() };
+        VideoList {
+            title: "Coast & harbour".into(),
+            entries: (0..n)
+                .map(|n| VideoListEntry {
+                    url: format!("https://v.test/list/{n}"),
+                    title: some[n % some.len()].0.into(),
+                    duration_secs: some[n % some.len()].1,
+                })
+                .collect(),
+            cut,
+            suggested_dir: self.dir_for(Category::Video),
+        }
+    }
+    /// All of them or none.
+    fn add_list(&mut self, list: AddVideoList) -> Result<Vec<DownloadId>, EngineError> {
+        if !(1..=500).contains(&list.entries.len()) {
+            return Err(EngineError::InvalidInput("list".into()));
+        }
+        if list.dir.to_string_lossy().contains("refuse") {
+            return Err(EngineError::AccessDenied);
+        }
+        if list.entries.iter().any(|e| urls::parse(&e.url).is_none()) {
+            return Err(EngineError::InvalidUrl);
+        }
+        let now = list.start == StartMode::Now;
+        let (label, ext) = match list.quality {
+            VideoQuality::Best => ("2160p60 MKV".into(), "mkv"),
+            VideoQuality::UpTo(n) => (format!("{n}p MP4"), "mp4"),
+            VideoQuality::SoundOnly => ("Sound only M4A".into(), "m4a"),
+        };
+        let mut ids = vec![];
+        for e in list.entries {
+            let file_name = format!("{}.{ext}", urls::clean_name(&e.title));
+            let choice = VideoChoice {
+                key: label.clone(),
+                label: label.clone(),
+                file_name: file_name.clone(),
+                size: None,
+                size_is_estimate: false,
+                sound_only: ext == "m4a",
+            };
+            let a = AddDownload {
+                request: RequestSpec {
+                    url: e.url,
+                    ..Default::default()
+                },
+                dir: list.dir.clone(),
+                file_name,
+                category: list.category,
+                description: String::new(),
+                start: match list.start {
+                    StartMode::Now => StartMode::Queue(QueueId(0)),
+                    s => s,
+                },
+                on_existing: OnExisting::AutoRename,
+                max_connections: Some(1),
+                speed_limit: None,
+            };
+            ids.push(self.put(a, Some(choice))?);
+        }
+        if now {
+            self.run_queue(QueueId(0), true);
+        }
+        Ok(ids)
+    }
+    fn page_links(&self, url: &str) -> PageLinks {
+        let cut = url.contains("long");
+        let site = urls::origin(url);
+        // Address, text; what begins with "/" is on the site of the page.
+        let some = [
+            ("/files/tide-tables.pdf", "Tide tables & maps"),
+            ("/files/photos.zip", "All photos"),
+            ("/music/shanty.mp3", ""),
+            ("https://mirror.test/photos.zip", "Photos (mirror)"),
+            ("/about", "About us"),
+            ("https://www.youtube.com/watch?v=aqz-KE-bpKQ", "The film"),
+        ];
+        let n = match () {
+            _ if url.contains("empty") => 0,
+            _ if cut => 5000,
+            _ => some.len(),
+        };
+        let link = |n: usize| {
+            let (at, text) = some[n % some.len()];
+            let elsewhere = !at.starts_with('/');
+            let mut url = if elsewhere {
+                at.to_owned()
+            } else {
+                format!("{site}{at}")
+            };
+            if n >= some.len() {
+                url += &format!("?n={n}");
+            }
+            let file_name = urls::guess_name(&url);
+            PageLink {
+                category: urls::category_of(&file_name, &self.settings.categories),
+                url,
+                text: text.into(),
+                file_name,
+                elsewhere,
+            }
+        };
+        PageLinks {
+            title: "Harbour museum: downloads".into(),
+            links: (0..n).map(link).collect(),
+            cut,
         }
     }
     fn next_pos(&self) -> u32 {
@@ -934,7 +1100,25 @@ impl Sim {
             }),
         }
     }
+    /// What has been recorded is kept, and there is no going on. False = nothing is recorded yet.
+    fn end_recording(&mut self, id: DownloadId) -> bool {
+        let i = self.items.get_mut(&id);
+        let live = |i: &&mut Item| {
+            i.info.live && i.info.status == Status::Downloading && i.segs.iter().any(|s| s.pos > 0)
+        };
+        let Some(i) = i.filter(live) else {
+            return false;
+        };
+        i.segs.iter_mut().for_each(|s| s.end = s.pos);
+        i.info.size = Some(i.done());
+        i.wait = 10;
+        self.set_status(id, Status::Assembling);
+        true
+    }
     fn stop(&mut self, id: DownloadId) {
+        if self.end_recording(id) {
+            return;
+        }
         if self
             .items
             .get(&id)
@@ -974,12 +1158,16 @@ impl Sim {
         }
     }
     fn add(&mut self, req: RequestId, a: AddDownload, video: Option<VideoChoice>) {
-        let fail = |e| Event::AddDone {
-            req,
-            result: Err(e),
-        };
+        let result = self.put(a, video);
+        self.events.push(Event::AddDone { req, result });
+    }
+    fn put(
+        &mut self,
+        a: AddDownload,
+        video: Option<VideoChoice>,
+    ) -> Result<DownloadId, EngineError> {
         if urls::parse(&a.request.url).is_none() {
-            return self.events.push(fail(EngineError::InvalidUrl));
+            return Err(EngineError::InvalidUrl);
         }
         let taken = |n: &str| {
             let same = |i: &Item| i.info.dir == a.dir && i.info.file_name.eq_ignore_ascii_case(n);
@@ -988,7 +1176,7 @@ impl Sim {
         let mut name = a.file_name.clone();
         if taken(&name) {
             match a.on_existing {
-                OnExisting::Fail => return self.events.push(fail(EngineError::FileExists)),
+                OnExisting::Fail => return Err(EngineError::FileExists),
                 OnExisting::Overwrite => {}
                 OnExisting::AutoRename => {
                     let (stem, ext) = match a.file_name.rsplit_once('.') {
@@ -1009,6 +1197,7 @@ impl Sim {
             StartMode::Queue(q) => (Status::Queued, Some(q)),
         };
         let queue_pos = self.next_pos();
+        let live = video.is_some() && a.request.url.contains("onair");
         let info = DownloadInfo {
             id,
             file_name: name,
@@ -1016,6 +1205,7 @@ impl Sim {
             category: a.category,
             description: a.description,
             size: match &video {
+                Some(_) if live => None,
                 Some(c) => c.size.or(Some(41_000_000)),
                 None => fake_size(&a.request.url),
             },
@@ -1030,6 +1220,7 @@ impl Sim {
             url: a.request.url,
             referer: a.request.referer,
             video: video.map(|c| c.label),
+            live,
         };
         let scenario = match scenario(&info.url) {
             Scenario::Auth if a.request.credentials.is_some() => Scenario::Normal,
@@ -1048,10 +1239,7 @@ impl Sim {
         };
         self.items.insert(id, it);
         self.set_status(id, status);
-        self.events.push(Event::AddDone {
-            req,
-            result: Ok(id),
-        });
+        Ok(id)
     }
 
     pub fn progress(&self, id: DownloadId) -> Option<Progress> {
@@ -1342,6 +1530,78 @@ mod tests {
         use Status::*;
         assert_eq!(seen, [Connecting, Downloading, Assembling, Complete]);
         assert!(s.details(DownloadId(14)).unwrap().segments.is_empty());
+    }
+    #[test]
+    fn a_recording_ends_and_is_kept() {
+        let mut s = sim(1);
+        let page = VideoPage {
+            url: "https://v.test/onair".into(),
+            ..Default::default()
+        };
+        let info = s.video_info(&page);
+        assert!(info.live && info.duration_secs.is_none());
+        s.command(Command::AddVideo {
+            req: RequestId(1),
+            item: AddVideo {
+                page,
+                choice: info.choices[2].clone(),
+                dir: info.suggested_dir,
+                file_name: "x.mp4".into(),
+                category: Category::Video,
+                description: String::new(),
+                start: StartMode::Now,
+                on_existing: OnExisting::Fail,
+            },
+        });
+        run(&mut s, 200);
+        let i = &s.items[&DownloadId(14)].info;
+        assert_eq!((i.live, i.size, i.resumable), (true, None, Some(false)));
+        assert_eq!(status(&s, 14), Status::Downloading);
+        s.command(Command::Stop(vec![DownloadId(14)]));
+        assert_eq!(status(&s, 14), Status::Assembling);
+        run(&mut s, 30);
+        assert_eq!(status(&s, 14), Status::Complete);
+        assert!(s.items[&DownloadId(14)].info.size.is_some_and(|n| n > 0));
+    }
+    #[test]
+    fn a_playlist_goes_in_whole_or_not_at_all() {
+        let mut s = sim(1);
+        let list = s.video_list("https://v.test/long");
+        assert!(list.cut && list.entries.len() == 500);
+        let mut add = |dir: &str| {
+            s.command(Command::AddVideoList {
+                req: RequestId(1),
+                list: AddVideoList {
+                    entries: list.entries[..5].to_vec(),
+                    quality: VideoQuality::UpTo(720),
+                    dir: dir.into(),
+                    category: Category::Video,
+                    start: StartMode::Now,
+                },
+            });
+            let e = std::mem::take(&mut s.events);
+            let r = e.into_iter().find_map(|e| match e {
+                Event::VideoListAdded { result, .. } => Some(result),
+                _ => None,
+            });
+            (r.unwrap().map(|v| v.len()), s.items.len())
+        };
+        assert_eq!(add("C:\\refuse"), (Err(EngineError::AccessDenied), 13));
+        assert_eq!(add("C:\\x"), (Ok(5), 18));
+        assert!(s.queues[0].running);
+        assert_eq!(
+            s.items[&DownloadId(18)].info.file_name,
+            "Harbour at dawn (2).mp4"
+        );
+    }
+    #[test]
+    fn links_of_a_page() {
+        let s = sim(1);
+        let p = s.page_links("https://a.test/x");
+        assert_eq!(p.links[0].url, "https://a.test/files/tide-tables.pdf");
+        assert_eq!(p.links.iter().filter(|l| l.elsewhere).count(), 2);
+        assert!(s.page_links("https://a.test/long").cut);
+        assert!(s.page_links("https://a.test/empty").links.is_empty());
     }
     #[test]
     fn existing_names() {

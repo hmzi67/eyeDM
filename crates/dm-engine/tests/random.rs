@@ -5,7 +5,7 @@
 //! `EYEDM_SEED=17 cargo test -p dm-engine --test random`
 //!
 //! Left out on purpose, because without ETag and Last-Modified nobody could notice them:
-//! - A change that leaves the compared 64 bytes as they were. Versions here differ in every
+//! - A change that leaves the compared bytes as they were. Versions here differ in every
 //!   block of 8 bytes.
 //! - Single bytes damaged on the way in data that is compared with nothing. Damage in the
 //!   compared bytes has its own tests (`corrupted_overlap` and others).

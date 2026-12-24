@@ -117,6 +117,7 @@ pub fn row(i: &DownloadInfo, r: &Rates, queue: Option<&str>) -> Row {
         Status::WaitingUser => ("Needs your answer".into(), Mood::Bad),
         Status::Downloading => match part {
             Some(p) => (format!("{}%", p / 10), Mood::Busy),
+            None if i.live => ("Recording".into(), Mood::Busy),
             None => ("Downloading".into(), Mood::Busy),
         },
         _ => (format::status(i, done), Mood::Busy),
@@ -342,6 +343,7 @@ pub mod tests {
             downloaded: 0,
             speed_limit: None,
             video: None,
+            live: false,
         }
     }
     fn set() -> Downloads {

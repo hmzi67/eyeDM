@@ -2,7 +2,9 @@
 mod common;
 use common::*;
 use dm_api::*;
-use dm_testserver::{Resource, TestServer};
+use dm_testserver::{Ask, Resource, TestServer};
+
+const MB: u64 = 1 << 20;
 
 fn answer(r: &Rig, prompt: PromptId, value: Credentials) -> usize {
     let from = r.mark();
@@ -208,4 +210,256 @@ fn a_redirect_is_not_acceptance() {
     r.check("a.bin", 1, 400_000);
     assert!(stored(&r).is_empty());
     assert!(other.log().iter().all(|l| l.authorization.is_none()));
+}
+
+/// Whatever a proxy sent on must not have the proxy's login in it.
+fn never_seen(r: &Rig) {
+    let log = r.server.log();
+    assert!(log.iter().all(|l| l.proxy_authorization.is_none()));
+}
+
+/// Many proxies allow CONNECT to port 443 only.
+#[test]
+fn proxy_without_tunnels_for_http() {
+    let r = Rig::new();
+    let proxy = TestServer::start().unwrap();
+    proxy.enable_proxy(Some(("bob".into(), "right".into())));
+    proxy.refuse_tunnels();
+    let mut f = locked(MB, 1);
+    f.throttle = Some(250_000);
+    r.server.set("/f", f);
+    r.server.set("/a", Resource::redirect(302, "/f?x=%20y"));
+    use_proxy(&r, &proxy);
+    let mut a = r.item("/a", "a.bin");
+    a.request.credentials = Some(creds("ann", "right"));
+    let id = r.add(a);
+    let (p, kind) = r.prompt(0, id);
+    assert!(matches!(kind, PromptKind::AuthRequired { proxy: true, .. }));
+    assert!(r.server.log().is_empty());
+    let from = answer(&r, p, creds("bob", "right"));
+    r.complete(from, id);
+    r.check("a.bin", 1, MB);
+    let (whole, tunnels) = proxy.proxied();
+    assert!(whole >= 4 && tunnels == 0, "{whole} {tunnels}");
+    assert!(r.server.log().iter().any(|l| l.path == "/f?x=%20y"));
+    never_seen(&r);
+}
+
+#[test]
+fn https_still_goes_through_a_tunnel() {
+    let r = Rig::new();
+    let proxy = TestServer::start().unwrap();
+    proxy.enable_proxy(Some(("bob".into(), "right".into())));
+    let https = r.server.url("/x").replace("http:", "https:");
+    r.server.set("/a", Resource::redirect(302, https));
+    use_proxy(&r, &proxy);
+    let secret = |value| Command::SetSecret {
+        slot: SecretSlot::Proxy,
+        value,
+    };
+    r.send(secret(Some(creds("bob", "right"))));
+    // The server has no TLS, so this cannot work out.
+    assert!(r.probe(r.item("/a", "").request).is_err());
+    assert_eq!(proxy.proxied(), (1, 1));
+    let log = proxy.log();
+    assert!(log.iter().all(|l| l.proxy_authorization.is_some()));
+    assert_eq!(log[1].method, "CONNECT");
+    never_seen(&r);
+}
+
+/// The proxy cannot reach the site: worth trying again, and no proof of the login.
+#[test]
+fn error_made_by_the_proxy() {
+    let r = Rig::new();
+    let proxy = TestServer::start().unwrap();
+    proxy.enable_proxy(Some(("bob".into(), "right".into())));
+    use_proxy(&r, &proxy);
+    let site = TestServer::start().unwrap();
+    let port = site.port();
+    let mut a = r.item("/a", "a.bin");
+    a.request.url = site.url("/a");
+    drop(site);
+    let id = r.add(a);
+    let (p, _) = r.prompt(0, id);
+    let from = answer(&r, p, creds("bob", "right"));
+    assert_eq!(r.failed(from, id), EngineError::Http { status: 502 });
+    assert!(proxy.log().len() > 2, "tried again");
+    assert!(stored(&r).is_empty());
+    let site = TestServer::on_port(port).unwrap();
+    site.set("/a", Resource::new(5000, 1));
+    let from = r.mark();
+    r.send(Command::Resume(vec![id]));
+    let (p, _) = r.prompt(from, id);
+    let from = answer(&r, p, creds("bob", "right"));
+    r.complete(from, id);
+    assert!(!stored(&r).is_empty());
+}
+
+const DIGEST: Ask = Ask::Digest {
+    qop: true,
+    basic: false,
+    uses: 0,
+    stale: true,
+};
+
+/// Throttled, so that several connections are worth it.
+fn digest(ask: Ask) -> Resource {
+    let mut f = locked(4 * MB, 1);
+    f.throttle = Some(400_000);
+    f.ask = ask;
+    f
+}
+
+fn with_login(r: &Rig, path: &str, file: &str, password: &str) -> DownloadId {
+    let mut a = r.item(path, file);
+    a.request.credentials = Some(creds("ann", password));
+    r.add(a)
+}
+
+/// What the server was sent as logins.
+fn sent(s: &TestServer) -> Vec<String> {
+    let log = s.log().into_iter();
+    log.filter_map(|l| l.authorization).collect()
+}
+
+fn part(login: &str, key: &str) -> String {
+    let at = login.split(", ").find_map(|p| p.strip_prefix(key));
+    at.unwrap_or("").to_string()
+}
+
+fn no_basic(s: &TestServer) {
+    let all = sent(s);
+    assert!(all.iter().all(|a| a.starts_with("Digest ")), "{all:?}");
+}
+
+#[test]
+fn digest_over_several_connections() {
+    let r = Rig::new();
+    r.server.set("/a%20b", digest(DIGEST));
+    let id = with_login(&r, "/a%20b?x=%22y%22&z", "a.bin", "right");
+    r.complete(0, id);
+    r.check("a.bin", 1, 4 * MB);
+    no_basic(&r.server);
+    let all = sent(&r.server);
+    assert!(all.len() >= 4, "{}", all.len());
+    assert!(all.iter().all(|a| part(a, "nonce=") == "\"n0\""));
+    let mut counts: Vec<_> = all.iter().map(|a| part(a, "nc=")).collect();
+    counts.sort();
+    let expected: Vec<_> = (1..=all.len()).map(|n| format!("{n:08x}")).collect();
+    assert_eq!(counts, expected);
+    // Asked once, for all connections.
+    assert_eq!(r.server.log().len(), all.len() + 1);
+}
+
+/// The old form, together with Basic: the password itself is never sent.
+#[test]
+fn digest_is_preferred_to_basic() {
+    for qop in [true, false] {
+        let r = Rig::new();
+        let ask = Ask::Digest {
+            qop,
+            basic: true,
+            uses: 0,
+            stale: true,
+        };
+        r.server.set("/a", digest(ask));
+        let id = r.add(r.item("/a", "a.bin"));
+        let (p, kind) = r.prompt(0, id);
+        assert!(
+            matches!(&kind, PromptKind::AuthRequired { realm: Some(x), .. } if x == "test \"realm\""),
+            "{kind:?}"
+        );
+        let from = answer(&r, p, creds("ann", "right"));
+        r.complete(from, id);
+        r.check("a.bin", 1, 4 * MB);
+        // The stored login after a restart, when nothing is known about the site.
+        r.close();
+        r.open();
+        let id = r.add(r.item("/a", "b.bin"));
+        r.complete(0, id);
+        assert!(!sent(&r.server).is_empty());
+        no_basic(&r.server);
+    }
+}
+
+#[test]
+fn digest_with_a_wrong_password() {
+    let r = Rig::new();
+    r.server.set("/a", digest(DIGEST));
+    let id = with_login(&r, "/a", "a.bin", "wrong");
+    let (p, _) = r.prompt(0, id);
+    assert!(r.server.log().len() <= 3, "{:?}", r.server.log());
+    let from = answer(&r, p, creds("ann", "wrong too"));
+    let (p, _) = r.prompt(from, id);
+    assert!(r.server.log().len() <= 6, "{:?}", r.server.log());
+    assert!(stored(&r).is_empty());
+    let from = answer(&r, p, creds("ann", "right"));
+    r.complete(from, id);
+    r.check("a.bin", 1, 4 * MB);
+    no_basic(&r.server);
+}
+
+/// The server wants a new nonce again and again. Not every server says that this is the reason.
+#[test]
+fn digest_with_short_lived_nonces() {
+    for stale in [true, false] {
+        let r = Rig::new();
+        let ask = Ask::Digest {
+            qop: true,
+            basic: false,
+            uses: 3,
+            stale,
+        };
+        r.server.set("/a", digest(ask));
+        let id = with_login(&r, "/a", "a.bin", "right");
+        r.complete(0, id);
+        r.check("a.bin", 1, 4 * MB);
+        let id = with_login(&r, "/a", "b.bin", "right");
+        r.complete(0, id);
+        let mut nonces: Vec<_> = sent(&r.server).iter().map(|a| part(a, "nonce=")).collect();
+        nonces.sort();
+        nonces.dedup();
+        assert!(nonces.len() > 1, "{nonces:?}");
+        no_basic(&r.server);
+    }
+}
+
+/// A question that we cannot answer is no reason to send the password.
+#[test]
+fn unsupported_digest_gets_no_password() {
+    let r = Rig::new();
+    let only_int = "Digest realm=\"r\", nonce=\"n\", qop=\"auth-int\"";
+    r.server.set("/a", digest(Ask::Other(only_int)));
+    let id = with_login(&r, "/a", "a.bin", "right");
+    assert_eq!(r.failed(0, id), EngineError::AuthRequired);
+    assert_eq!(sent(&r.server), Vec::<String>::new());
+}
+
+/// Basic costs one more request for a site, not one for each connection or download.
+#[test]
+fn basic_is_asked_for_once() {
+    let r = Rig::new();
+    r.server.set("/a", digest(Ask::Basic));
+    for file in ["a.bin", "b.bin"] {
+        let from = r.mark();
+        let id = with_login(&r, "/a", file, "right");
+        r.complete(from, id);
+    }
+    let log = r.server.log();
+    assert!(log.len() >= 7, "{}", log.len());
+    assert_eq!(sent(&r.server).len() + 1, log.len());
+}
+
+/// Some sites turn away those who are not logged in with "too many requests".
+#[test]
+fn too_busy_for_strangers() {
+    for status in [429, 503] {
+        let r = Rig::new();
+        let mut f = locked(50_000, 1);
+        f.errors = vec![(status, Some(600))].into();
+        r.server.set("/a", f);
+        let id = with_login(&r, "/a", "a.bin", "right");
+        r.complete(0, id);
+        assert!(r.server.log()[1].authorization.is_some());
+    }
 }

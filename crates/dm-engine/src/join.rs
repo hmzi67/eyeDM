@@ -340,10 +340,11 @@ pub fn join(
     let own_ext = crate::filename::split_ext(&first.name)
         .1
         .trim_start_matches('.');
-    let ext = if rest.is_empty() {
-        own_ext
-    } else {
-        &choice.ext
+    let ext = match own_ext {
+        // The recording of a broadcast is to become what was chosen.
+        "ts" => &choice.ext,
+        e if rest.is_empty() => e,
+        _ => &choice.ext,
     };
     let format = match ext {
         "mp4" | "m4a" | "m4v" => "mp4",
@@ -369,6 +370,9 @@ pub fn join(
     let total: u64 = parts.iter().map(|p| p.len).sum();
     let limit = total.saturating_add(total / 10).saturating_add(MARGIN);
     if crate::winfs::free_space(dir).is_some_and(|f| f < limit) {
+        if rest.is_empty() {
+            return whole(first);
+        }
         return Err(EngineError::DiskFull);
     }
     let args = arguments(&known, choice.kind == Kind::Sound, format, limit);
@@ -378,7 +382,11 @@ pub fn join(
         Ok(Ran::Done(s)) => s,
         Ok(Ran::Stopped) => return Ok(Joined::Stopped),
         // It can be played as it is.
-        Ok(Ran::TooLarge) | Err(EngineError::Video(_)) if rest.is_empty() => return whole(first),
+        Ok(Ran::TooLarge) | Err(EngineError::Video(_) | EngineError::DiskFull)
+            if rest.is_empty() =>
+        {
+            return whole(first)
+        }
         Ok(Ran::TooLarge) => return Ok(Joined::Refused(DAMAGED)),
         Err(e) => return Err(e),
     };

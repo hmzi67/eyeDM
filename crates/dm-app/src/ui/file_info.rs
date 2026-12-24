@@ -515,6 +515,9 @@ pub fn add_request(mut request: RequestSpec, hint: Hint, how: Show, handed: Opti
         // Saving the web page would be no use, and nobody has cancelled a download of it.
         return super::video::open_url(&request.url, how);
     }
+    if urls::is_video_list(&request.url) {
+        return super::video_list::open(&request.url, how);
+    }
     let a = app();
     let outside = how == Show::Guarded;
     let (url, inside) = urls::split_login(&request.url);

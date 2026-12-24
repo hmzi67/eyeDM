@@ -15,6 +15,9 @@ pub enum Reply {
     Probe(Result<ProbeInfo, EngineError>),
     Add(Result<DownloadId, EngineError>),
     Video(Result<VideoInfo, EngineError>),
+    VideoList(Result<VideoList, EngineError>),
+    VideoListAdded(Result<Vec<DownloadId>, EngineError>),
+    Page(Result<PageLinks, EngineError>),
     /// Version of the updated tool.
     Tool(Result<String, EngineError>),
 }
@@ -33,6 +36,9 @@ pub enum Key {
     AddUrl,
     /// By the address of the page.
     Video(u64),
+    /// By the address of the playlist; one without an address asks for it.
+    VideoList(u64),
+    PageLinks,
 }
 
 pub struct App {
@@ -254,6 +260,9 @@ impl App {
             Event::ProbeDone { req, result } => self.reply(req, Reply::Probe(result)),
             Event::AddDone { req, result } => self.reply(req, Reply::Add(result)),
             Event::VideoProbed { req, result } => self.reply(req, Reply::Video(result)),
+            Event::VideoListProbed { req, result } => self.reply(req, Reply::VideoList(result)),
+            Event::VideoListAdded { req, result } => self.reply(req, Reply::VideoListAdded(result)),
+            Event::PageRead { req, result } => self.reply(req, Reply::Page(result)),
             Event::VideoToolUpdated { req, result } => self.reply(req, Reply::Tool(result)),
             Event::Changed(i) => {
                 if !crate::model::is_active(&i.status) {

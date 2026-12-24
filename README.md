@@ -35,6 +35,9 @@ and picks up where it stopped after an interruption. It is a small native progra
 - 🌐 **Browser add-on** for Chrome, Edge and Brave that hands downloads to the app.
 - 🎬 **Videos** from YouTube and other streaming sites, with a choice of quality, through
   [yt-dlp](https://github.com/yt-dlp/yt-dlp).
+- 🎞️ **Playlists and channels:** pick the videos you want and one quality for all of them.
+- 🔴 **Live recording** of broadcasts. Stop when you like, and the video is kept.
+- 🕸️ **Links on a page:** give the address of a page, filter what it links to, and download what you tick.
 - 📋 **Many links at once:** paste a text, and EyeDM finds the addresses in it.
 - 🔒 **Private:** no account, no analytics, no server of its own. Saved logins are encrypted.
 
@@ -42,6 +45,8 @@ and picks up where it stopped after an interruption. It is a small native progra
 |---|:---:|:---:|
 | Parts, resume, queue, speed limit | ✅ | ✅ |
 | Browser add-on and videos | ✅ | ✅ |
+| Playlists, live recording, links on a page | ✅ | ✅ |
+| HTTP, HTTPS and FTP, with Basic and Digest logins | ✅ | ✅ |
 | Schedule | ✅ | ✅ |
 | *Get a new link* for an expired address | ✅ | ✅ |
 | Shut down when finished | ✅ | ✅ |
@@ -111,6 +116,9 @@ higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](
 - **From the browser:** click a download as usual. EyeDM asks for the name and folder, then starts.
 - **By hand:** choose **Add Download** (<kbd>⌘</kbd><kbd>N</kbd> on a Mac) and paste one address, or a text with several.
 - **Videos:** use the button that the add-on shows on a player, then pick a quality.
+- **A playlist or a page with many links:** on a Mac, choose **Videos of a List** or **Links on a Page** in the File
+  menu; on Windows, **Videos of a playlist** or **Links of a page** in the menu.
+- **A live broadcast:** add its address like a video's, and choose **Record**.
 - **Settings** (<kbd>⌘</kbd><kbd>,</kbd> on a Mac): folder, connections for each file, downloads at once, the speed limit,
   file types for each category, limits for single sites, the proxy, and the theme on a Mac.
 - **An expired link** (on a Mac): right-click the download and choose **Get a New Link**. Start the file again in the
@@ -122,12 +130,19 @@ higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](
 
 ## Limits
 
-- No FTP, no torrents and no site grabber.
-- No DRM-protected video, no live streams and no playlists. Only download what you may save.
-- Basic logins only; Digest is not supported. Some proxies refuse plain `http://`.
-- If a server gives no version information (ETag or Last-Modified), EyeDM may not notice that a file
-  changed between two sessions. Compare checksums for important files.
-- After a crash, up to about 5 seconds of data is downloaded again.
+- **Torrents** are not supported.
+- **Video:** nothing with DRM, and nothing that needs a login. Only download what you may save.
+- **Live broadcasts:** only HLS streams with picture and sound together and without encryption. Recording starts when you
+  press Record, not at the beginning of the broadcast, and cannot be paused.
+- **Playlists:** the first 500 videos.
+- **Links on a page:** one page at a time, its first 5,000 links. Links that the page adds by script are not found.
+- **FTP:** no encryption (FTPS) and not through a proxy. The browser add-on does not hand over FTP links.
+- **Changed files:** if a server gives neither an ETag nor a Last-Modified date, EyeDM compares up to 12 small samples
+  of the data it already has, and the last 4 KB before each point where it continues. A small change elsewhere in the
+  file can go unnoticed. For important files, compare the checksum.
+- **After a power cut**, about the last second or two of a download is fetched again, up to about five on a slow disk.
+  If only the app crashes, a Mac normally loses nothing that was already written; Windows fetches the last second or
+  two again.
 
 ## For developers
 

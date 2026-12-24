@@ -18,8 +18,14 @@ impl Rig {
         let dir = std::env::temp_dir().join(format!("tpm-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("out")).unwrap();
+        // Never the real programs: they would go online.
+        let video = dm_engine::VideoTools {
+            yt_dlp: Some(dir.join("yt-dlp")),
+            ffmpeg: Some(dir.join("none")),
+            node: Some(dir.join("none")),
+        };
         let r = Rig {
-            core: Core::start(dir.join("data"), Arc::new(|| {})).unwrap(),
+            core: Core::start_with(dir.join("data"), video, Arc::new(|| {})).unwrap(),
             server: TestServer::start().unwrap(),
             dir,
             rest: RefCell::default(),
@@ -49,6 +55,55 @@ impl Rig {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("it did not come");
+    }
+    /// From now on yt-dlp says this; null: nothing, for a long time.
+    fn yt_dlp(&self, answer: Value) {
+        use std::os::unix::fs::PermissionsExt;
+        let (exe, json) = (self.dir.join("yt-dlp"), self.dir.join("answer.json"));
+        std::fs::write(&json, answer.to_string()).unwrap();
+        let end = match answer {
+            Value::Null => "exec sleep 60".into(),
+            _ => format!("exec cat '{}'", json.display()),
+        };
+        let more = format!("echo x >>'{}'", self.dir.join("calls").display());
+        // Put in its place whole: a program that is being written cannot be started.
+        let new = self.dir.join("new");
+        std::fs::write(&new, format!("#!/bin/sh\ncat >/dev/null\n{more}\n{end}\n")).unwrap();
+        std::fs::set_permissions(&new, PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::rename(new, exe).unwrap();
+    }
+    fn calls(&self) -> usize {
+        let calls = std::fs::read_to_string(self.dir.join("calls"));
+        calls.map_or(0, |s| s.lines().count())
+    }
+    fn until(&self, f: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !f() {
+            assert!(Instant::now() < end, "it did not happen");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    fn html(&self, path: &str, text: &str) {
+        let mut res = Resource::new(text.len() as u64, 1);
+        res.bytes = Some(Arc::new(text.into()));
+        self.server.set(path, res);
+    }
+    /// Asks for what is at this address, and gives the number of the offer.
+    fn look_for(&self, kind: &str, url: &str) -> Value {
+        assert!(self.run(json!({ "c": "offer", "text": url, "kind": kind })));
+        let token = self.wait(|v| v["t"] == kind)["token"].clone();
+        assert!(self.run(json!({ "c": "probe", "token": token })));
+        token
+    }
+    /// Nothing is said about this offer any more.
+    fn quiet(&self, token: &Value) {
+        let end = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < end {
+            let new = self.core.drain().unwrap_or(json!([]));
+            let of = |v: &Value| v["token"] == *token;
+            assert!(!new.as_array().unwrap().iter().any(of), "{new}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     /// As the host does it.
     fn browser(&self, m: &str) -> isize {
@@ -286,13 +341,13 @@ fn an_expired_link_goes_on_from_the_browser() {
     r.wait(|v| v["t"] == "row" && v["id"] == id && v["complete"] == true);
     let got = std::fs::read(r.dir.join("out/a.zip")).unwrap();
     assert!(got == dm_testserver::content(7, 400_000));
-    // It went on, and did not begin again.
+    // It went on, and did not begin again. The first 4 KB are only compared.
     let log = r.server.log();
     let mut from = log.iter().filter(|l| l.path == "/fresh");
     assert!(from.all(|l| l
         .range
         .as_deref()
-        .is_some_and(|r| !r.starts_with("bytes=0-"))));
+        .is_some_and(|r| r == "bytes=0-4095" || !r.starts_with("bytes=0-"))));
 }
 
 #[test]
@@ -409,4 +464,308 @@ fn it_tells_when_everything_is_finished() {
     );
     r.wait(|v| v["t"] == "finished");
     assert!(r.dir.join("out/a.zip").exists());
+}
+
+const LIST: &str = "https://www.youtube.com/playlist?list=PL1";
+
+fn three() -> Value {
+    let one = |n: u64| json!({ "_type": "url", "ie_key": "Youtube", "title": format!("T\u{202e}{n}"), "url": format!("https://v.example/{n}"), "duration": 60 + n });
+    json!({ "_type": "playlist", "title": "My list", "entries": [one(1), one(2), one(3)] })
+}
+
+#[test]
+fn the_picked_videos_of_a_list() {
+    let r = Rig::new("list");
+    r.yt_dlp(three());
+    // Known by its address, wherever it comes from.
+    assert!(r.run(json!({ "c": "offer", "text": format!("{LIST} {LIST}") })));
+    let v = r.wait(|v| v["t"] == "list");
+    assert_eq!((&v["url"], &v["ok"]), (&json!(LIST), &json!(false)));
+    assert_eq!(r.hand_over(&[LIST.into()]), TAKEN);
+    r.wait(|v| v["t"] == "list");
+    let token = v["token"].clone();
+    let add = |picked: Value, dir: Value, start: &str| {
+        r.run(
+            json!({ "c": "addList", "token": token, "picked": picked, "quality": { "UpTo": 720 },
+                "dir": dir, "start": start }),
+        )
+    };
+    let out = json!(r.dir.join("out"));
+    // Not before it is known what is in it.
+    assert!(!add(json!([0]), out.clone(), "later"));
+    assert!(r.run(json!({ "c": "probe", "token": token })));
+    let v = r.wait(|v| v["t"] == "listed");
+    assert_eq!((&v["title"], &v["cut"]), (&json!("My list"), &json!(false)));
+    assert_eq!(
+        v["entries"][1],
+        json!({ "title": "T2", "length": "1 min 2 sec" })
+    );
+    assert!(!add(json!([3]), out.clone(), "later"));
+    // Refused: it can be sent again as it is.
+    assert!(add(json!([2, 0]), json!("not/a/full/path"), "later"));
+    assert!(!add(json!([2, 0]), out.clone(), "later"));
+    let v = r.wait(|v| v["t"] == "refused");
+    assert_eq!(v["token"], token);
+    assert!(!v["note"].as_str().unwrap().is_empty());
+    assert!(r.core.lock().downloads.is_empty());
+    assert!(add(json!([2, 0]), out, "later"));
+    r.wait(|v| v["t"] == "added" && v["token"] == token);
+    let mut got: Vec<_> = r.core.lock().downloads.values().cloned().collect();
+    got.sort_by_key(|i| i.id);
+    assert_eq!(got.len(), 2);
+    assert!(got[0].file_name.contains('3') && got[1].file_name.contains('1'));
+    for i in got {
+        assert_eq!((i.status, i.category), (Status::Stopped, Category::Video));
+        assert_eq!(i.queue, None);
+    }
+    assert!(!r.core.lock().queue(MAIN_QUEUE).unwrap().running);
+}
+
+#[test]
+fn a_list_started_now_uses_the_main_queue() {
+    let r = Rig::new("list-now");
+    r.yt_dlp(three());
+    // An address that does not look like one, with the video that was open in it.
+    let token = r.look_for(
+        "list",
+        "https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PL1",
+    );
+    r.wait(|v| v["t"] == "listed" && v["ok"] == true);
+    let add = json!({ "c": "addList", "token": token, "picked": [0, 1, 2], "quality": "SoundOnly",
+        "dir": r.dir.join("out"), "start": "now" });
+    assert!(r.run(add));
+    r.wait(|v| v["t"] == "added");
+    r.until(|| {
+        r.core.drain();
+        r.core.lock().queue(MAIN_QUEUE).unwrap().running
+    });
+    let n = r.core.lock();
+    assert_eq!(n.downloads.len(), 3);
+    let in_main = |i: &DownloadInfo| i.queue == Some(MAIN_QUEUE) && i.category == Category::Music;
+    assert!(n.downloads.values().all(in_main));
+}
+
+#[test]
+fn a_question_that_is_closed_or_asked_again_gets_no_old_answer() {
+    let r = Rig::new("stale");
+    r.yt_dlp(Value::Null);
+    let token = r.look_for("list", LIST);
+    r.until(|| r.calls() == 1);
+    // Asked again, the first one is given up, and answers no more.
+    r.yt_dlp(three());
+    assert!(r.run(json!({ "c": "probe", "token": token })));
+    let v = r.wait(|v| v["t"] == "listed");
+    assert_eq!((&v["ok"], &v["token"]), (&json!(true), &token));
+    r.quiet(&token);
+    r.yt_dlp(Value::Null);
+    let token = r.look_for("list", LIST);
+    r.until(|| r.calls() == 3);
+    assert!(r.run(json!({ "c": "dismiss", "tokens": [token] })));
+    r.quiet(&token);
+    assert!(!r.run(json!({ "c": "probe", "token": token })));
+
+    let mut slow = Resource::new(100_000, 1);
+    slow.throttle = Some(1000);
+    r.server.set("/slow", slow);
+    let token = r.look_for("page", &r.server.url("/slow"));
+    r.until(|| r.server.log().iter().any(|l| l.path == "/slow"));
+    assert!(r.run(json!({ "c": "dismiss", "tokens": [token] })));
+    r.quiet(&token);
+    // Closed at the moment the answer is already there.
+    r.html("/p", "<a href=a.zip>A</a>");
+    let token = r.look_for("page", &r.server.url("/p"));
+    r.until(|| r.server.log().iter().any(|l| l.path == "/p"));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(r.run(json!({ "c": "dismiss", "tokens": [token] })));
+    r.quiet(&token);
+}
+
+#[test]
+fn a_list_that_cannot_be_read() {
+    let r = Rig::new("no-list");
+    // No yt-dlp at all.
+    let token = r.look_for("list", LIST);
+    let v = r.wait(|v| v["t"] == "listed");
+    assert_eq!((&v["ok"], &v["update"]), (&json!(false), &json!(false)));
+    // The same question can be tried again.
+    r.yt_dlp(json!({ "title": "Now", "is_live": true, "live_status": "is_live" }));
+    assert!(r.run(json!({ "c": "probe", "token": token })));
+    let v = r.wait(|v| v["t"] == "listed");
+    let note = v["note"].as_str().unwrap();
+    assert!(note.contains("live broadcast"), "{note}");
+    // Lists and pages are read over the web, one at a time.
+    let y = "https://a.test/1 https://a.test/2";
+    for kind in ["list", "page"] {
+        for bad in ["ftp://a.test/x", "hello", y] {
+            let c = json!({ "c": "offer", "text": bad, "kind": kind });
+            assert!(!r.run(c), "{kind} {bad}");
+        }
+    }
+}
+
+#[test]
+fn the_picked_links_of_a_page() {
+    let r = Rig::new("page");
+    let page = format!(
+        "<title>Files</title><a href=/a.zip>The &#x202e;file</a><a href=b.pdf><b>B</b></a>\
+         <a href=https://other.test/c.zip>C</a><a href=ftp://other.test/d.zip>D</a>\
+         <a href={y}aqz-KE-bpKQ>Film 1</a><a href={y}aqz-KE-bpKR>Film 2</a>",
+        y = "https://youtu.be/"
+    );
+    let mut res = Resource::new(page.len() as u64, 1);
+    res.bytes = Some(Arc::new(page.into()));
+    res.auth = Some(("me".into(), "pw-7".into()));
+    r.server.set("/list", res);
+    let mut a = Resource::new(1000, 1);
+    a.auth = Some(("me".into(), "pw-7".into()));
+    r.server.set("/a.zip", a);
+    let url = r.server.url("/list");
+    let token = r.look_for("page", &url);
+    let v = r.wait(|v| v["t"] == "read");
+    assert_eq!((&v["ok"], &v["auth"]), (&json!(false), &json!(true)));
+    let login = json!({ "user": "me", "password": "pw-7" });
+    assert!(r.run(json!({ "c": "probe", "token": token, "login": login })));
+    let v = r.wait(|v| v["t"] == "read");
+    assert!(!v.to_string().contains("pw-7"));
+    assert_eq!((&v["title"], &v["cut"]), (&json!("Files"), &json!(false)));
+    let links = v["links"].as_array().unwrap();
+    assert_eq!(links.len(), 6);
+    assert_eq!(
+        links[0],
+        json!({ "name": "a.zip", "text": "The file", "url": r.server.url("/a.zip"),
+            "category": "Compressed", "elsewhere": false })
+    );
+    assert_eq!(links[2]["elsewhere"], true);
+
+    let take = |picked: Value| r.run(json!({ "c": "takeLinks", "token": token, "picked": picked }));
+    assert!(!take(json!([])));
+    assert!(!take(json!((0..2001).map(|_| 0).collect::<Vec<_>>())));
+    assert!(take(json!([0, 2, 3, 4, 5])));
+    // Files are asked about as those of the browser are.
+    let v = r.wait(|v| v["t"] == "offer");
+    let files = v["files"].as_array().unwrap();
+    let names: Vec<_> = files.iter().map(|f| f["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["a.zip", "c.zip", "d.zip"]);
+    // Several videos are one list, about which nobody has to be asked.
+    assert_eq!(r.wait(|v| v["t"] == "list")["ok"], true);
+    let l = r.wait(|v| v["t"] == "listed");
+    assert_eq!(l["entries"][1]["title"], "Film 2");
+    assert_eq!(r.calls(), 0);
+    r.wait(|v| v["t"] == "added" && v["token"] == token);
+    assert!(!take(json!([0])));
+    // The login stays with its site.
+    {
+        let n = r.core.lock();
+        let of = |f: &Value| match &n.offers[&f["token"].as_u64().unwrap()].what {
+            What::File { request, .. } => request.clone(),
+            _ => panic!(),
+        };
+        assert!(of(&files[0]).credentials.is_some());
+        assert_eq!(of(&files[0]).referer.as_deref(), Some(&*url));
+        assert!(of(&files[1]).credentials.is_none());
+        assert!(of(&files[2]).credentials.is_none());
+    }
+    let add = json!({ "c": "add", "token": files[0]["token"], "name": "a.zip",
+        "dir": r.dir.join("out"), "start": "queue", "existing": "keep" });
+    assert!(r.run(add));
+    r.wait(|v| v["t"] == "row" && v["complete"] == true);
+
+    r.html("/none", "<p>Nothing</p>");
+    r.look_for("page", &r.server.url("/none"));
+    let v = r.wait(|v| v["t"] == "read");
+    assert_eq!((&v["ok"], &v["links"]), (&json!(true), &json!([])));
+}
+
+#[test]
+fn a_recording_is_ended_and_kept() {
+    let r = Rig::new("live");
+    // One second of a film each, as far as anyone looks.
+    let mut piece = vec![7u8; 188 * 20];
+    piece.iter_mut().step_by(188).for_each(|b| *b = 0x47);
+    let bytes = |b: Vec<u8>| {
+        let mut res = Resource::new(b.len() as u64, 1);
+        res.bytes = Some(Arc::new(b));
+        res
+    };
+    r.server.set("/1.ts", bytes(piece.clone()));
+    r.html(
+        "/x.m3u8",
+        "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n1.ts\n",
+    );
+    r.yt_dlp(
+        json!({ "id": "s", "title": "A show", "is_live": true, "live_status": "is_live",
+        "formats": [{ "format_id": "5", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a",
+            "height": 180, "protocol": "m3u8_native", "url": r.server.url("/x.m3u8") }] }),
+    );
+    r.run(json!({ "c": "offer", "text": "https://youtu.be/aqz-KE-bpKQ" }));
+    let token = r.wait(|v| v["t"] == "video")["token"].clone();
+    r.run(json!({ "c": "probe", "token": token }));
+    let v = r.wait(|v| v["t"] == "looked");
+    assert_eq!((&v["ok"], &v["live"]), (&json!(true), &json!(true)), "{v}");
+    let add = json!({ "c": "add", "token": token, "name": "show.mp4", "dir": r.dir.join("out"),
+        "start": "now", "existing": "ask", "choice": 0 });
+    assert!(r.run(add));
+    let v = r.wait(|v| v["t"] == "row" && v["recording"] == true);
+    assert_eq!((&v["lossy"], &v["canStop"]), (&json!(false), &json!(true)));
+    let id = v["id"].clone();
+    r.until(|| {
+        r.core.drain();
+        let p = r.core.progress();
+        p[0]["detail"].as_str().is_some_and(|d| d.contains("KB"))
+    });
+    r.run(json!({ "c": "stop", "ids": [id] }));
+    let v = r.wait(|v| v["t"] == "row" && v["complete"] == true);
+    // `live` stays with it, but nothing is recorded any more.
+    assert!(r.core.lock().downloads.values().all(|i| i.live));
+    assert_eq!(
+        (&v["recording"], &v["lossy"]),
+        (&json!(false), &json!(false))
+    );
+    let file = r.dir.join("out").join(v["name"].as_str().unwrap());
+    assert_eq!(std::fs::read(file).unwrap(), piece);
+}
+
+#[test]
+fn what_is_said_of_a_broadcast() {
+    let r = Rig::new("live-words");
+    let mut i = crate::model::tests::info(1, "a.mp4", None, Status::Connecting);
+    (i.live, i.resumable) = (true, Some(false));
+    let get = |i: &DownloadInfo| {
+        let v = r.core.lock().row(i);
+        (
+            v["recording"] == true,
+            v["badge"].as_str().unwrap().to_owned(),
+        )
+    };
+    // Nothing there yet: an ordinary stop.
+    assert!(!get(&i).0);
+    i.downloaded = 5;
+    assert!(get(&i).0);
+    i.status = Status::Stopped;
+    assert_eq!(get(&i), (false, "Stopped".into()));
+    i.status = Status::Assembling;
+    assert!(!get(&i).0);
+    (i.live, i.status) = (false, Status::Downloading);
+    assert!(!get(&i).0);
+    assert_eq!(r.core.lock().row(&i)["lossy"], true);
+}
+
+#[test]
+fn files_of_an_ftp_server() {
+    let r = Rig::new("ftp");
+    let ftp = dm_testserver::FtpServer::start().unwrap();
+    ftp.file("pub/a b.bin", 5000, 7);
+    let url = ftp.url("pub/a%20b.bin");
+    assert!(r.run(json!({ "c": "offer", "text": format!("Look: {url}") })));
+    let token = r.wait(|v| v["t"] == "offer")["files"][0]["token"].clone();
+    let login = json!({ "user": "me", "password": "pw" });
+    assert!(r.run(json!({ "c": "probe", "token": token, "login": login })));
+    let v = r.wait(|v| v["t"] == "probed");
+    assert_eq!((&v["ok"], &v["name"]), (&json!(true), &json!("a b.bin")));
+    let add = json!({ "c": "add", "token": token, "name": "a b.bin", "dir": r.dir.join("out"),
+        "start": "now", "existing": "ask" });
+    assert!(r.run(add));
+    r.wait(|v| v["t"] == "row" && v["complete"] == true);
+    let size = std::fs::metadata(r.dir.join("out/a b.bin")).unwrap().len();
+    assert_eq!(size, 5000);
 }
