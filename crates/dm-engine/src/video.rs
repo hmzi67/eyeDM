@@ -3,7 +3,8 @@
 //! It runs on the coordinator's thread and tells its outcome like any other download.
 use crate::assemble::{assemble_video, Trouble};
 use crate::download::{coordinate, Outcome};
-use crate::formats::{Choice, Direct};
+use crate::filename;
+use crate::formats::{wished, Choice, Direct};
 use crate::join::{self, header_len, Joined};
 use crate::proc;
 use crate::splitter::Table;
@@ -19,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+pub mod live;
 
 const TICK: Duration = Duration::from_millis(50);
 const SAVE_EVERY: Duration = Duration::from_secs(5);
@@ -84,6 +87,8 @@ struct Run<'a> {
     s: &'a Shared,
     env: &'a Arc<Env>,
     stop: &'a AtomicBool,
+    /// Only for a broadcast: set to end the recording, which is kept unless `stop` is set too.
+    over: Option<Arc<AtomicBool>>,
     report: &'a dyn Fn(Status),
     last: Option<Status>,
     work: PathBuf,
@@ -139,18 +144,18 @@ impl Limit {
 }
 
 pub fn run(s: &Shared, env: &Arc<Env>, stop: &AtomicBool, report: &dyn Fn(Status)) -> Outcome {
-    let choice = lock(&s.core)
-        .rec
-        .video
-        .as_ref()
-        .and_then(|v| Choice::parse(&v.choice));
-    let Some(choice) = choice else {
+    let known = lock(&s.core).rec.video.as_ref().and_then(|v| {
+        let over = v.live.then(|| v.over.clone());
+        Some((Choice::parse(&v.choice)?, over))
+    });
+    let Some((choice, over)) = known else {
         return Outcome::Failed(EngineError::StateCorrupt);
     };
     let mut r = Run {
         s,
         env,
         stop,
+        over,
         report,
         last: None,
         work: folder(&s.folder),
@@ -176,8 +181,15 @@ pub fn run(s: &Shared, env: &Arc<Env>, stop: &AtomicBool, report: &dyn Fn(Status
 }
 
 impl Run<'_> {
+    /// With nothing recorded yet, the end of a recording is an ordinary stop.
     fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Acquire)
+        let set = |b: &AtomicBool| b.load(Ordering::Acquire);
+        set(self.stop) || self.over.as_deref().is_some_and(set) && self.bytes() == 0
+    }
+
+    /// Ends the question to yt-dlp.
+    fn cancel(&self) -> &AtomicBool {
+        self.over.as_deref().unwrap_or(self.stop)
     }
 
     fn status(&mut self, s: Status) {
@@ -218,6 +230,10 @@ impl Run<'_> {
                     Ok(()) => return Outcome::Complete,
                     Err(Trouble::Stopped) => return Outcome::Stopped,
                     Err(Trouble::Failed(e)) => return Outcome::Failed(e),
+                    // Never a new recording in place of a finished one.
+                    Err(Trouble::Lost) if self.over.is_some() => {
+                        return Outcome::Failed(EngineError::DataMismatch);
+                    }
                     Err(Trouble::Lost) => {
                         restarts += 1;
                         if restarts > MAX_RESTARTS {
@@ -228,6 +244,8 @@ impl Run<'_> {
             }
             let before = self.bytes();
             let made = match self.parts() {
+                None if self.wish().is_some() => self.choose(&page),
+                None if self.over.is_some() => self.record(&page),
                 None if self.direct() => self.fetch(&page),
                 None => self.attempt(&page),
                 Some(p) => self.join(&p),
@@ -247,7 +265,7 @@ impl Run<'_> {
                 }
                 Err(End::Fault(f)) if f.gone && restarts < MAX_RESTARTS => {
                     restarts += 1;
-                    match self.choose_again(&page) {
+                    match self.choose(&page) {
                         Ok(()) => continue,
                         Err(End::Fault(f)) => f,
                         Err(_) => return Outcome::Stopped,
@@ -283,7 +301,7 @@ impl Run<'_> {
             at: now_ms().saturating_add(wait.as_millis() as i64),
         });
         let t0 = Instant::now();
-        while t0.elapsed() < wait && !self.stopped() {
+        while t0.elapsed() < wait && !self.halted() {
             std::thread::sleep(TICK);
         }
     }
@@ -295,21 +313,39 @@ impl Run<'_> {
         crate::download::reset(self.s)
     }
 
-    /// The old formats are gone: the same height again, from the start.
-    fn choose_again(&mut self, page: &VideoPage) -> Result<(), End> {
+    fn wish(&self) -> Option<VideoQuality> {
+        lock(&self.s.core).rec.video.as_ref()?.wish
+    }
+
+    /// Nobody has chosen a format yet, or the old ones are gone: then the same height again, from
+    /// the start.
+    fn choose(&mut self, page: &VideoPage) -> Result<(), End> {
         let t = Tools::find(&self.env.video)?;
         let work = Work(&self.work);
-        let v = ytdlp::describe(self.env, &t, page, self.choice.source, &work, self.stop)?;
+        let v = ytdlp::describe(self.env, &t, page, self.choice.source, &work, self.cancel())?;
         if self.stopped() {
             return Err(End::Stopped);
         }
-        let found = self.choice.same_quality(&v.found).ok_or_else(|| {
-            let text = "this quality is no longer offered".to_string();
-            EngineError::Video(VideoError::Failed(text))
-        })?;
+        if v.live != self.over.is_some() {
+            return Err(match v.live {
+                true => VideoError::Live,
+                false => VideoError::Failed("the broadcast is over".into()),
+            }
+            .into());
+        }
+        let (found, text) = match self.wish() {
+            Some(q) => (wished(q, &v.found), "there is no sound on its own"),
+            None => (
+                self.choice.same_quality(&v.found),
+                "this quality is no longer offered",
+            ),
+        };
+        let found = found.ok_or_else(|| VideoError::Failed(text.into()))?;
         self.wipe()?;
-        self.choice = found.choice.clone();
+        let old = std::mem::replace(&mut self.choice, found.choice.clone());
+        self.new_ext(&old.ext, &found.choice.ext);
         if let Some(v) = lock(&self.s.core).rec.video.as_mut() {
+            v.wish = None;
             v.choice = self.choice.key();
             v.expected = found.size;
             v.direct = self.env.direct(page, &self.choice).is_some();
@@ -317,6 +353,13 @@ impl Run<'_> {
         }
         self.s.save()?;
         Ok(())
+    }
+
+    /// Gives the file the extension of what it is going to be. A dot in a title is not one.
+    fn new_ext(&self, old: &str, new: &str) {
+        let name = &mut lock(&self.s.core).rec.file_name;
+        let stem = name.strip_suffix(&format!(".{old}")).unwrap_or(name);
+        *name = filename::with_ext(stem, &format!(".{new}"));
     }
 
     /// The complete parts, if they are still there.
@@ -336,11 +379,18 @@ impl Run<'_> {
         let stop = || self.stopped();
         match join::join(&self.work, parts, &self.choice, ffmpeg, &stop)? {
             Joined::Stopped => Err(End::Stopped),
+            // What was recorded cannot be fetched again, so it stays.
+            Joined::Refused(why) if self.over.is_some() => {
+                Err(VideoError::Failed(why.into()).into())
+            }
             Joined::Refused(why) => {
                 self.wipe()?;
                 Err(VideoError::Failed(why.into()).into())
             }
             Joined::Done(r) => {
+                if self.over.is_some() {
+                    self.named_after(&r);
+                }
                 if let Some(v) = lock(&self.s.core).rec.video.as_mut() {
                     v.bytes = r.len.max(v.bytes);
                     v.size = Some(v.bytes);
@@ -399,6 +449,10 @@ impl Run<'_> {
         let v = ytdlp::describe(self.env, &t, page, self.choice.source, &work, self.stop)?;
         if self.stopped() {
             return Err(End::Stopped);
+        }
+        if v.live {
+            // The page shows a broadcast now. What is there of the video stays.
+            return Err(VideoError::Live.into());
         }
         if let Some(id) = v.id {
             let new = Identity {
@@ -818,14 +872,19 @@ impl Run<'_> {
     }
 
     fn measure(&mut self, now: Instant, received: u64) {
+        // The other downloads have to make do with the rest of the common limit.
+        let new = self.meter(now, received);
+        self.env.global.charge(new);
+    }
+
+    /// Keeps the speed that is shown. Returns what has come since the last time.
+    fn meter(&mut self, now: Instant, received: u64) -> u64 {
         let total = self.received + received;
         let last = self.samples.back();
         if last.is_some_and(|(t, _)| now.duration_since(*t) < Duration::from_millis(200)) {
-            return;
+            return 0;
         }
-        // The other downloads have to make do with the rest of the common limit.
         let old = last.map_or(self.received, |(_, n)| *n);
-        self.env.global.charge(total.saturating_sub(old));
         self.samples.push_back((now, total));
         while self.samples.len() > 2
             && self
@@ -843,6 +902,7 @@ impl Run<'_> {
                 c.rate = (total.saturating_sub(*n) as f64 / secs) as u64;
             }
         }
+        total.saturating_sub(old)
     }
 
     // ---- films that come in many pieces ----

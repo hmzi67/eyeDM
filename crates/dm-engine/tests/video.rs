@@ -1141,6 +1141,279 @@ fn damaged_state_of_a_video() {
     v.r.complete(from, ids[3]);
 }
 
+// ---- playlists ----
+
+fn entry(n: usize, title: &str) -> VideoListEntry {
+    VideoListEntry {
+        url: format!("https://video.example/watch?v=SECRETID{n}"),
+        title: title.into(),
+        duration_secs: None,
+    }
+}
+
+impl Video {
+    fn list(&self) -> Result<VideoList, EngineError> {
+        let from = self.r.mark();
+        self.r.send(Command::ProbeVideoList {
+            req: RequestId(903),
+            page: self.page(),
+        });
+        self.r.wait(from, |e| match e {
+            Event::VideoListProbed { req, result } if req.0 == 903 => Some(result.clone()),
+            _ => None,
+        })
+    }
+    fn add_list(
+        &self,
+        entries: Vec<VideoListEntry>,
+        quality: VideoQuality,
+        start: StartMode,
+    ) -> Result<Vec<DownloadId>, EngineError> {
+        let from = self.r.mark();
+        self.r.send(Command::AddVideoList {
+            req: RequestId(904),
+            list: AddVideoList {
+                entries,
+                quality,
+                dir: self.r.out(),
+                category: Category::Video,
+                start,
+            },
+        });
+        self.r.wait(from, |e| match e {
+            Event::VideoListAdded { req, result } if req.0 == 904 => Some(result.clone()),
+            _ => None,
+        })
+    }
+}
+
+#[test]
+fn a_playlist_is_listed() {
+    let e = |n: u32, more: Value| {
+        let mut e = json!({"_type": "url", "ie_key": "Youtube", "duration": 60,
+            "title": format!("T{n}"), "url": format!("https://video.example/{n}#x")});
+        let o = e.as_object_mut().unwrap();
+        o.extend(more.as_object().unwrap().clone());
+        e
+    };
+    let v = Video::new(
+        json!({"list": {"_type": "playlist", "title": "My\nlist", "entries": [
+            e(1, json!({"title": "a\u{7}/../b"})),
+            e(2, json!({"title": null})),
+            e(3, json!({"url": "file:///etc/passwd"})),
+            e(4, json!({"live_status": "is_live"})),
+            e(5, json!({"title": "[Private video]"})),
+            e(6, json!({"url": "https://ann:pw@video.example/6"})),
+        ]}}),
+    );
+    let l = v.list().unwrap();
+    let got: Vec<_> = l.entries.iter().map(|e| (&*e.url, &*e.title)).collect();
+    assert_eq!(
+        got,
+        [
+            ("https://video.example/1", "a/../b"),
+            ("https://video.example/2", "video 2"),
+            ("https://video.example/6", "T6"),
+        ]
+    );
+    assert_eq!((&*l.title, l.cut), ("Mylist", false));
+    assert_eq!(l.suggested_dir, v.r.out().join("video"));
+    // The address only through stdin, and the later of two words counts.
+    let call = v.calls().pop().unwrap();
+    assert!(!call["args"].to_string().contains("SECRETID"));
+    assert!(v.config().contains(&PAGE.into()));
+    let args: Vec<String> = serde_json::from_value(call["args"].clone()).unwrap();
+    let at = |a: &str| args.iter().position(|x| x == a).unwrap();
+    assert!(at("--yes-playlist") > at("--no-playlist"));
+
+    let many: Vec<Value> = (0..501).map(|n| e(n, json!({}))).collect();
+    v.script(json!({"list": {"_type": "playlist", "entries": many}}));
+    let l = v.list().unwrap();
+    assert_eq!((l.entries.len(), l.cut), (500, true));
+
+    v.script(json!({"info": info()}));
+    let l = v.list().unwrap();
+    assert_eq!((l.entries.len(), &*l.entries[0].url), (1, PAGE));
+    v.script(json!({"list": {"_type": "playlist", "entries": []}}));
+    assert_eq!(v.list(), Err(failed(VideoError::Unsupported)));
+    v.script(json!({"list": "ERROR: [x] a: Private video. Sign in"}));
+    assert_eq!(v.list(), Err(failed(VideoError::SignIn)));
+
+    // Cancelled: no answer, and no process.
+    v.script(json!({"odd": "hang"}));
+    let (from, n) = (v.r.mark(), v.calls().len());
+    v.r.send(Command::ProbeVideoList {
+        req: RequestId(903),
+        page: v.page(),
+    });
+    v.r.until("the start", || v.calls().len() > n);
+    v.r.send(Command::CancelProbe(RequestId(903)));
+    v.r.until("the end", || v.nothing_runs());
+    let answer = |e: &Event| matches!(e, Event::VideoListProbed { .. }).then_some(());
+    let answer = v.r.wait_for(from, Duration::from_millis(300), answer);
+    assert_eq!(answer, None);
+}
+
+#[test]
+fn a_playlist_is_added_in_each_quality() {
+    let script = json!({"info": info(), "ext": {"140": "m4a"}});
+    let v = Video::new(script);
+    let old = json!({"title": "old", "formats": [formats()[0], formats()[1]]});
+    for (quality, before, after, name, parts) in [
+        (
+            VideoQuality::UpTo(1080),
+            "Up to 1080p",
+            "1080p MP4",
+            "Vol. 1.mp4",
+            &both()[..],
+        ),
+        (
+            VideoQuality::UpTo(144),
+            "Up to 144p",
+            "360p MP4",
+            "Vol. 1 (2).mp4",
+            &[("18", 300_000)],
+        ),
+        (
+            VideoQuality::Best,
+            "Best quality",
+            "2160p MP4",
+            "Vol. 1 (3).mp4",
+            &[("401", 300_000), ("140", 300_000)],
+        ),
+        (
+            VideoQuality::SoundOnly,
+            "Sound only",
+            "Sound only M4A",
+            "Vol. 1.m4a",
+            &[("140", 300_000)],
+        ),
+    ] {
+        let list = vec![entry(1, "Vol. 1")];
+        let id = v.add_list(list, quality, StartMode::Later).unwrap()[0];
+        let d = v.r.info(id);
+        assert_eq!(d.video.as_deref(), Some(before));
+        assert_eq!((d.status, d.size), (Status::Stopped, None));
+        // Over a restart too.
+        v.r.close();
+        assert!(!v.state(id).contains("SECRETID"));
+        v.r.open();
+        assert_eq!(v.r.info(id).video.as_deref(), Some(before));
+        let from = v.r.mark();
+        v.r.send(Command::Resume(vec![id]));
+        v.r.complete(from, id);
+        let d = v.r.info(id);
+        assert_eq!(d.video.as_deref(), Some(after));
+        assert_eq!(d.file_name, name);
+        v.check(name, parts);
+    }
+    // Lower than all, and what has only lower ones.
+    v.script(json!({"info": old}));
+    let from = v.r.mark();
+    let ids = v.add_list(
+        vec![entry(1, "old")],
+        VideoQuality::UpTo(2160),
+        StartMode::Now,
+    );
+    v.r.complete(from, ids.unwrap()[0]);
+    v.check("old.mp4", &[("18", 300_000)]);
+}
+
+#[test]
+fn a_playlist_takes_turns() {
+    let v = Video::new(json!({"info": info(), "rate": 600_000}));
+    // Stopped in the main queue before: that is not started along with them.
+    let mut i = v.item("1|0|360@0|mp4|18");
+    i.start = StartMode::Queue(QueueId(0));
+    let other = v.try_add(i).unwrap();
+    v.r.stop(other);
+
+    let titles = ["a/b", "CON", "same", "same", "\u{202e}x", "y", "z"];
+    let entries = titles.iter().enumerate().map(|(n, t)| entry(n, t));
+    let from = v.r.mark();
+    let ids = v
+        .add_list(entries.collect(), VideoQuality::UpTo(360), StartMode::Now)
+        .unwrap();
+    assert!(ids.windows(2).all(|w| w[0] < w[1]));
+    let most = std::cell::Cell::new(0);
+    v.r.until("all complete", || {
+        let runs = |id: &&DownloadId| {
+            let s = v.r.status(**id);
+            !matches!(s, Status::Queued | Status::Complete)
+        };
+        most.set(most.get().max(ids.iter().filter(runs).count()));
+        ids.iter().all(|id| v.r.status(*id) == Status::Complete)
+    });
+    assert!((2..=4).contains(&most.get()), "{most:?}");
+    // In their order.
+    let started = |id: DownloadId| {
+        let events = v.r.events.borrow();
+        let at = events[from..].iter().position(
+            |e| matches!(e, Event::Changed(i) if i.id == id && i.status == Status::Connecting),
+        );
+        at.unwrap()
+    };
+    v.r.mark();
+    assert!(started(ids[0]) < started(ids[5]));
+    let mut want = [
+        "_CON.mp4",
+        "a_b.mp4",
+        "same (2).mp4",
+        "same.mp4",
+        "x.mp4",
+        "y.mp4",
+        "z.mp4",
+    ];
+    want.sort();
+    assert_eq!(v.r.listing(), want);
+    assert_eq!(v.r.status(other), Status::Stopped);
+}
+
+#[test]
+fn a_playlist_is_added_as_a_whole_or_not_at_all() {
+    let v = Video::new(json!({}));
+    let add = |l: Vec<VideoListEntry>, start| v.add_list(l, VideoQuality::Best, start);
+    let mut bad = entry(2, "b");
+    bad.url = "file:///etc/passwd".into();
+    let good = entry(1, "a");
+    assert!(add(vec![], StartMode::Later).is_err());
+    assert!(add(vec![good.clone(), bad], StartMode::Later).is_err());
+    assert!(add(vec![good.clone(); 501], StartMode::Later).is_err());
+    let nowhere = StartMode::Queue(QueueId(77));
+    assert_eq!(add(vec![good.clone()], nowhere), Err(EngineError::NotFound));
+    // The third cannot be written.
+    let third = v.folder(DownloadId(3));
+    fs::write(&third, "in the way").unwrap();
+    assert!(add(vec![good.clone(); 4], StartMode::Later).is_err());
+    fs::remove_file(&third).unwrap();
+    assert_eq!(v.r.api().initial_state().downloads.len(), 0);
+    let folders = fs::read_dir(v.r.data().join("downloads")).unwrap();
+    assert_eq!(folders.count(), 0);
+
+    let t0 = Instant::now();
+    let all: Vec<_> = (0..500).map(|n| entry(n, &format!("t{n}"))).collect();
+    let ids = add(all, StartMode::Later).unwrap();
+    println!("500 in {:?}", t0.elapsed());
+    assert_eq!(v.r.info(ids[499]).file_name, "t499");
+    v.r.close();
+    v.r.open();
+    assert_eq!(v.r.api().initial_state().downloads.len(), 500);
+}
+
+#[test]
+fn a_wish_that_cannot_be_met() {
+    let v = Video::new(json!({"info": {"title": "x", "formats": [formats()[1]]}}));
+    let add = |q| {
+        let from = v.r.mark();
+        let ids = v.add_list(vec![entry(1, "x")], q, StartMode::Now);
+        v.r.failed(from, ids.unwrap()[0])
+    };
+    let e = add(VideoQuality::SoundOnly);
+    assert!(matches!(e, EngineError::Video(VideoError::Failed(_))));
+    v.script(json!({"info": "ERROR: [x] a: Private video. Sign in"}));
+    assert_eq!(add(VideoQuality::Best), failed(VideoError::SignIn));
+}
+
 // ---- crash ----
 
 const VAR: &str = "EYEDM_VIDEO_CHILD";
@@ -1397,4 +1670,401 @@ fn plain_files_share_one_speed_limit() {
     v.r.complete(from, id);
     assert!(t0.elapsed() > Duration::from_millis(2500));
     check_direct(&v, id);
+}
+
+// ---- broadcasts ----
+
+const LIVE: &str = "1|0|180@0|mp4|500|live";
+
+/// A piece of a TV stream: packets of 188 bytes.
+fn piece(n: usize) -> Vec<u8> {
+    let mut b = vec![n as u8; 188 * 200];
+    b.iter_mut().step_by(188).for_each(|b| *b = 0x47);
+    b
+}
+fn film(pieces: std::ops::RangeInclusive<usize>) -> Vec<u8> {
+    pieces.flat_map(piece).collect()
+}
+fn bytes(b: Vec<u8>) -> dm_testserver::Resource {
+    let mut r = dm_testserver::Resource::new(b.len() as u64, 1);
+    r.bytes = Some(std::sync::Arc::new(b));
+    r
+}
+fn status(n: u16) -> dm_testserver::Resource {
+    let mut r = bytes(vec![]);
+    r.errors = (0..9999).map(|_| (n, None)).collect();
+    r
+}
+
+impl Video {
+    /// What yt-dlp says while the show runs, its playlist being `/<at>/x.m3u8`.
+    fn show(&self, at: &str) -> Value {
+        json!({"info": {"id": "show", "title": "A show", "is_live": true, "live_status": "is_live",
+            "formats": [{"format_id": "500", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a",
+                "height": 180, "protocol": "m3u8_native",
+                "url": self.r.server.url(&format!("/{at}/x.m3u8")),
+                "http_headers": {"User-Agent": "Show/1", "Accept": "*/*"}}]}})
+    }
+    /// The show has got as far as piece `last`.
+    fn air(&self, at: &str, last: usize, more: &str) {
+        let first = last.saturating_sub(5).max(1);
+        let mut l = format!("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{first}\n");
+        if more != "end" {
+            l += &format!("{more}\n");
+        }
+        for n in first..=last {
+            let path = format!("/{at}/{n}.ts");
+            l += &format!("#EXTINF:1,\n{n}.ts\n");
+            self.r.server.set(&path, bytes(piece(n)));
+        }
+        if more == "end" {
+            l += "#EXT-X-ENDLIST\n";
+        }
+        self.r
+            .server
+            .set(&format!("/{at}/x.m3u8"), bytes(l.into_bytes()));
+    }
+    fn on_air() -> Video {
+        let v = Video::new(json!({}));
+        v.script(v.show("a"));
+        v.air("a", 5, "");
+        v
+    }
+    fn has(&self, id: DownloadId, film: &[u8]) {
+        let n = film.len() as u64;
+        self.r.until("pieces", || self.r.downloaded(id) >= n);
+        assert_eq!(self.r.downloaded(id), n);
+    }
+    fn kept(&self, id: DownloadId, name: &str, film: &[u8]) {
+        let got = fs::read(self.r.out().join(name)).unwrap();
+        assert!(got == film, "{} of {}", got.len(), film.len());
+        assert_eq!(self.r.listing(), [name]);
+        let d = self.r.info(id);
+        assert_eq!((&*d.file_name, d.live), (name, true));
+        assert_eq!(
+            (d.status, d.size),
+            (Status::Complete, Some(film.len() as u64))
+        );
+        assert!(!self.work(id).exists());
+    }
+}
+
+#[test]
+fn stop_ends_and_keeps_a_recording() {
+    let v = Video::on_air();
+    let i = v.probe(v.page()).unwrap();
+    assert!(i.live);
+    assert_eq!(i.choices.len(), 1);
+    let c = i.choices[0].clone();
+    assert_eq!((&*c.key, &*c.file_name, c.size), (LIVE, "A show.mp4", None));
+    let from = v.r.mark();
+    let mut a = v.item(LIVE);
+    a.choice = c;
+    let id = v.try_add(a).unwrap();
+    // From now on, with the few pieces that players begin with.
+    v.has(id, &film(3..=5));
+    let d = v.r.info(id);
+    assert_eq!(
+        (d.status, d.size, d.live),
+        (Status::Downloading, None, true)
+    );
+    assert_eq!(d.resumable, Some(false));
+    v.air("a", 7, "");
+    v.has(id, &film(3..=7));
+    v.r.send(Command::Stop(vec![id]));
+    v.r.send(Command::Stop(vec![id]));
+    v.r.complete(from, id);
+    v.kept(id, "film.mp4", &film(3..=7));
+    v.r.wait_status(from, id, |s| *s == Status::Assembling);
+    // yt-dlp was only asked, ffmpeg packed it.
+    assert_eq!(v.calls().len(), 1);
+    assert!(v.tools().join("ffmpeg.log").exists());
+    let log = v.r.server.log();
+    assert!(log
+        .iter()
+        .all(|l| l.user_agent.as_deref() == Some("Show/1")));
+    assert!(!v.state(id).contains("x.m3u8"));
+
+    // Again: a new recording beside it, not over it.
+    let from = v.r.mark();
+    v.r.send(Command::Resume(vec![id]));
+    let id = v.add(LIVE);
+    v.has(id, &film(5..=7));
+    v.r.send(Command::StopAll);
+    v.r.complete(from, id);
+    assert_eq!(v.r.listing(), ["film (2).mp4", "film.mp4"]);
+    assert!(fs::read(v.r.out().join("film.mp4")).unwrap() == film(3..=7));
+}
+
+#[test]
+fn the_end_of_a_broadcast_ends_the_recording() {
+    // It says so.
+    let v = Video::on_air();
+    let from = v.r.mark();
+    let id = v.add(LIVE);
+    v.has(id, &film(3..=5));
+    v.air("a", 8, "end");
+    v.r.complete(from, id);
+    v.kept(id, "film.mp4", &film(3..=8));
+
+    // The playlist is gone, and yt-dlp knows why.
+    let v = Video::on_air();
+    let from = v.r.mark();
+    let id = v.add(LIVE);
+    v.has(id, &film(3..=5));
+    v.script(json!({"info": info()}));
+    v.r.server.set("/a/x.m3u8", status(404));
+    v.r.complete(from, id);
+    v.kept(id, "film.mp4", &film(3..=5));
+    assert_eq!(v.calls().len(), 2);
+
+    // Nothing new comes for a long time.
+    let v = Video::on_air();
+    let from = v.r.mark();
+    let id = v.add(LIVE);
+    v.r.complete(from, id);
+    v.kept(id, "film.mp4", &film(3..=5));
+}
+
+#[test]
+fn a_recording_goes_on_at_a_new_address() {
+    let v = Video::on_air();
+    let from = v.r.mark();
+    let id = v.add(LIVE);
+    v.has(id, &film(3..=5));
+    v.script(v.show("b"));
+    v.air("b", 7, "");
+    v.r.server.set("/a/x.m3u8", status(403));
+    v.has(id, &film(3..=7));
+    // Another show on the same page does not belong to it.
+    let mut other = v.show("c");
+    other["info"]["id"] = json!("other");
+    v.script(other);
+    v.air("c", 9, "");
+    v.r.server.set("/b/x.m3u8", status(403));
+    v.r.complete(from, id);
+    v.kept(id, "film.mp4", &film(3..=7));
+}
+
+/// Pieces of MP4 need the header before them, which moves too.
+#[test]
+fn a_header_at_a_new_address_is_no_other_film() {
+    let map = "#EXT-X-MAP:URI=\"init.mp4\"";
+    let v = Video::on_air();
+    let header = |at: &str, h: &[u8]| {
+        let path = format!("/{at}/init.mp4");
+        v.r.server.set(&path, bytes(h.to_vec()));
+    };
+    header("a", HEADER);
+    v.air("a", 5, map);
+    let from = v.r.mark();
+    let id = v.add(LIVE);
+    let mut want = [HEADER, &film(3..=5)].concat();
+    v.has(id, &want);
+    v.script(v.show("b"));
+    header("b", HEADER);
+    v.air("b", 7, map);
+    v.r.server.set("/a/x.m3u8", status(403));
+    want.extend(film(6..=7));
+    v.has(id, &want);
+    // Another one would spoil what is there.
+    v.script(v.show("c"));
+    header("c", b"another header");
+    v.air("c", 9, map);
+    v.r.server.set("/b/x.m3u8", status(403));
+    v.r.complete(from, id);
+    v.kept(id, "film.mp4", &want);
+}
+
+/// Half of a video is there, and then its page shows a broadcast.
+#[test]
+fn a_page_that_goes_on_air_does_not_cost_the_video() {
+    let v = Video::new(json!({}));
+    serve(&v, "one", |r| r.throttle = Some(500_000));
+    let id = ask_and_add(&v);
+    v.receiving(id, 1_000_000);
+    v.r.stop(id);
+    v.r.close();
+    v.script(v.show("a"));
+    v.air("a", 5, "");
+    v.r.open();
+    let have = v.r.downloaded(id);
+    let from = v.r.mark();
+    v.r.send(Command::Resume(vec![id]));
+    assert_eq!(v.r.failed(from, id), failed(VideoError::Live));
+    assert!(have > 1_000_000 && v.r.downloaded(id) == have);
+}
+
+#[test]
+fn trouble_does_not_cost_the_recording() {
+    // One piece is missing for good, another at first.
+    let v = Video::on_air();
+    let from = v.r.mark();
+    let id = v.add(LIVE);
+    v.has(id, &film(3..=5));
+    v.air("a", 8, "");
+    v.r.server.set("/a/6.ts", status(404));
+    v.r.server
+        .edit("/a/7.ts", |r| r.errors.push_back((503, None)));
+    let mut want = film(3..=5);
+    want.extend(film(7..=8));
+    v.has(id, &want);
+    // The connection is lost, for longer than the retries last.
+    v.r.server.set("/a/x.m3u8", status(503));
+    v.r.complete(from, id);
+    v.kept(id, "film.mp4", &want);
+
+    // From here on it is encrypted.
+    let v = Video::on_air();
+    let from = v.r.mark();
+    let id = v.add(LIVE);
+    v.has(id, &film(3..=5));
+    v.air("a", 7, "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\"");
+    v.r.complete(from, id);
+    v.kept(id, "film.mp4", &film(3..=5));
+}
+
+#[test]
+fn a_recording_survives_the_end_of_eyedm() {
+    if std::env::var(VAR).is_ok() {
+        return;
+    }
+    // Ended in good order.
+    let v = Video::on_air();
+    let id = v.add(LIVE);
+    v.has(id, &film(3..=5));
+    v.r.close();
+    assert_eq!(v.r.listing(), [""; 0]);
+    v.air("a", 9, "");
+    v.r.server.clear_log();
+    let from = v.r.events.borrow().len();
+    v.r.open();
+    // By itself, and without recording anything anew.
+    v.r.complete(from, id);
+    v.kept(id, "film.mp4", &film(3..=5));
+    assert_eq!(v.r.server.log().len(), 0);
+    assert_eq!(v.calls().len(), 1);
+
+    // Killed.
+    let v = Video::on_air();
+    let mut a = v.item(LIVE);
+    a.start = StartMode::Later;
+    let id = v.try_add(a).unwrap();
+    v.r.close();
+    let mut c = v.child();
+    let file = v.work(id).join("v.flive.ts");
+    let len = film(3..=5).len() as u64;
+    v.r.until("a recording", || {
+        fs::metadata(&file).is_ok_and(|m| m.len() == len)
+    });
+    c.kill().unwrap();
+    c.wait().unwrap();
+    v.air("a", 9, "");
+    let from = v.r.events.borrow().len();
+    v.r.open();
+    v.r.complete(from, id);
+    v.kept(id, "film.mp4", &film(3..=5));
+}
+
+#[test]
+fn nothing_recorded_is_an_ordinary_stop() {
+    // While yt-dlp is still asked.
+    let v = Video::on_air();
+    v.script(json!({"odd": "hang"}));
+    let id = v.add(LIVE);
+    v.r.until("the question", || v.calls().len() == 1);
+    v.r.stop(id);
+    assert!(v.nothing_runs());
+    // While there is nothing to be had.
+    v.script(v.show("a"));
+    v.air("a", 0, "");
+    v.r.server.clear_log();
+    v.r.send(Command::Resume(vec![id]));
+    v.r.until("a look", || !v.r.server.log().is_empty());
+    v.r.stop(id);
+    assert_eq!(v.r.listing(), [""; 0]);
+    // And it can be started again.
+    v.air("a", 5, "");
+    let from = v.r.mark();
+    v.r.send(Command::Resume(vec![id]));
+    v.has(id, &film(3..=5));
+    v.r.send(Command::Stop(vec![id]));
+    v.r.complete(from, id);
+    v.kept(id, "film.mp4", &film(3..=5));
+}
+
+#[test]
+fn a_recording_in_a_queue() {
+    let v = Video::on_air();
+    let mut a = v.item(LIVE);
+    a.start = StartMode::Queue(QueueId(0));
+    let id = v.try_add(a).unwrap();
+    let from = v.r.mark();
+    v.r.send(Command::StartQueue(QueueId(0)));
+    v.has(id, &film(3..=5));
+    // Stops the queue and then what runs.
+    v.r.send(Command::StopAll);
+    v.r.complete(from, id);
+    v.kept(id, "film.mp4", &film(3..=5));
+}
+
+#[test]
+fn a_recording_without_ffmpeg() {
+    let v = Video::on_air();
+    v.r.close();
+    v.r.video.borrow_mut().ffmpeg = Some(v.tools().join("none.exe"));
+    v.r.open();
+    let i = v.probe(v.page()).unwrap();
+    assert_eq!(i.choices[0].file_name, "A show.ts");
+    // It has vanished since the question: the name follows.
+    let from = v.r.mark();
+    let id = v.add(LIVE);
+    v.has(id, &film(3..=5));
+    v.r.send(Command::Stop(vec![id]));
+    v.r.complete(from, id);
+    v.kept(id, "film.ts", &film(3..=5));
+}
+
+#[test]
+fn what_cannot_be_recorded() {
+    let v = Video::on_air();
+    let ask = |change: &dyn Fn(&mut Value)| {
+        let mut s = v.show("a");
+        change(&mut s["info"]);
+        v.script(s);
+        v.probe(v.page()).map(|i| i.live)
+    };
+    assert_eq!(ask(&|_| {}), Ok(true));
+    let live = Err(failed(VideoError::Live));
+    assert_eq!(ask(&|i| i["live_status"] = json!("is_upcoming")), live);
+    assert_eq!(ask(&|i| i["live_status"] = json!("post_live")), live);
+    assert_eq!(ask(&|i| i["formats"][0]["acodec"] = json!("none")), live);
+    let dash = json!("http_dash_segments");
+    assert_eq!(ask(&|i| i["formats"][0]["protocol"] = dash.clone()), live);
+    assert_eq!(ask(&|i| i["formats"][0]["cookies"] = json!("a=b")), live);
+    let drm = ask(&|i| i["formats"][0]["has_drm"] = json!(true));
+    assert_eq!(drm, Err(failed(VideoError::Protected)));
+
+    // Seen only when it begins.
+    v.script(v.show("a"));
+    let fails = |id| v.r.failed(0, id);
+    v.air("a", 5, "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\"");
+    assert_eq!(fails(v.add(LIVE)), failed(VideoError::Protected));
+    v.air("a", 5, "");
+    v.r.server
+        .set("/a/3.ts", bytes(b"<html>no</html>".to_vec()));
+    assert!(matches!(
+        fails(v.add(LIVE)),
+        EngineError::Video(VideoError::Failed(_))
+    ));
+    assert_eq!(v.r.listing(), [""; 0]);
+    // An ordinary video that is a broadcast by now, and the other way round.
+    let ids = v.add_list(vec![entry(1, "x")], VideoQuality::Best, StartMode::Now);
+    assert_eq!(fails(ids.unwrap()[0]), failed(VideoError::Live));
+    let v = Video::new(json!({"info": info()}));
+    let over = v.r.failed(0, v.add(LIVE));
+    assert_eq!(
+        over,
+        failed(VideoError::Failed("the broadcast is over".into()))
+    );
 }

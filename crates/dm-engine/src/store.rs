@@ -2,13 +2,14 @@
 use crate::splitter::{Seg, Table};
 use crate::util::{disk_err, lock};
 use crate::winfs;
-use dm_api::{Category, EngineError, QueueInfo, Settings, Status, UnixMs};
+use dm_api::{Category, EngineError, QueueInfo, Settings, Status, UnixMs, VideoQuality};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const SCHEMA: u32 = 1;
@@ -208,6 +209,16 @@ pub struct VideoRec {
     /// The formats are plain files, which the engine fetches itself.
     #[serde(default)]
     pub direct: bool,
+    /// What the user asked for before anybody knew the formats. Until they are, `choice` only
+    /// stands in for one.
+    #[serde(default)]
+    pub wish: Option<VideoQuality>,
+    /// A broadcast that is recorded; see `video/live.rs`.
+    #[serde(default)]
+    pub live: bool,
+    /// Set to end the recording that runs.
+    #[serde(skip)]
+    pub over: Arc<AtomicBool>,
 }
 
 impl VideoRec {
