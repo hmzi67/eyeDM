@@ -4,7 +4,7 @@ use dm_api::{Command, Event, RequestId, RequestSpec};
 use std::sync::Arc;
 fn main() {
     let url = std::env::args().nth(1).expect("url");
-    let dir = std::env::temp_dir().join(format!("tidepull-probe-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("eyedm-probe-{}", std::process::id()));
     let cfg = dm_engine::EngineConfig {
         data_dir: dir.clone(),
         video: Default::default(),

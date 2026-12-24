@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use windows_sys::Win32::UI::Shell::*;
 
-pub const TEST_KEY: &str = r"Software\TidepullTest";
+pub const TEST_KEY: &str = r"Software\EyeDMTest";
 /// Exit code of a program that `/TESTSTOP` ended.
 pub const STOPPED: u32 = 99;
 
@@ -180,6 +180,6 @@ impl Places {
         }
     }
     pub fn mutex(&self) -> String {
-        format!("Local\\TidepullSetup{}", self.reg.replace('\\', "-"))
+        format!("Local\\EyeDMSetup{}", self.reg.replace('\\', "-"))
     }
 }

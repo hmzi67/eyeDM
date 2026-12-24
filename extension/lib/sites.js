@@ -1,6 +1,6 @@
 // What the add-on knows about particular sites. A plain script, because content scripts cannot
 // be modules: content.js finds it as a global, lib/rules.js imports it for that global.
-globalThis.tidepullSites = (() => {
+globalThis.eyedmSites = (() => {
   'use strict';
 
   // Services that offer their videos or music only encrypted. EyeDM does not work round that,

@@ -1,7 +1,7 @@
 // Asks the installed browser helper whether it reaches the app, the way a browser does.
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-const p = spawn(join(process.env.LOCALAPPDATA, 'Programs', 'Tidepull', 'tidepull-host.exe'),
+const p = spawn(join(process.env.LOCALAPPDATA, 'Programs', 'EyeDM', 'eyedm-host.exe'),
   ['chrome-extension://clpjlmjhljigfionkipgjlipjngpiggg/'], { stdio: ['pipe', 'pipe', 'inherit'] });
 const body = Buffer.from(JSON.stringify({ v: 1, type: 'ping' }));
 const size = Buffer.alloc(4);

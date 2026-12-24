@@ -1,4 +1,4 @@
-Tidepull is built from the Rust standard library (MIT or Apache-2.0, https://github.com/rust-lang/rust)
+EyeDM is built from the Rust standard library (MIT or Apache-2.0, https://github.com/rust-lang/rust)
 and the libraries below. yt-dlp.exe, a separate program that the
 installer also carries, has its own file: tools\yt-dlp-licence.txt.
 

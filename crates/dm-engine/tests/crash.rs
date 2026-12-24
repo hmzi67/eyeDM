@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 const KILLS: u32 = 50;
 const SIZE: u64 = 6 << 20;
-const VAR: &str = "TIDEPULL_CRASH_CHILD";
+const VAR: &str = "EYEDM_CRASH_CHILD";
 
 /// Not a test of its own: the program that gets killed. Does nothing unless the
 /// parent below started it.

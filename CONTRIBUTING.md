@@ -2,7 +2,7 @@
 
 Bug reports and pull requests are welcome. For a larger change, please open an issue first.
 
-In a bug report, give the Tidepull and Windows versions, what you did and what happened. Leave out
+In a bug report, give the EyeDM and Windows versions, what you did and what happened. Leave out
 private addresses, cookies and logins.
 
 ## Before a pull request
@@ -40,7 +40,7 @@ The browser tests start a Chromium of their own and leave your browsers alone.
 
 ## Dependencies
 
-Tidepull builds with the `x86_64-pc-windows-gnu` toolchain and without a C compiler. Newer versions of `windows-sys`,
+EyeDM builds with the `x86_64-pc-windows-gnu` toolchain and without a C compiler. Newer versions of `windows-sys`,
 `schannel` and `native-tls` use raw-dylib imports, which need extra tools with that toolchain. That is why their
 versions are pinned in `Cargo.toml`, and why `scripts/build-release.sh` refuses crates such as `windows-link`,
 `getrandom`, `cc`, `ring` and `openssl-sys`. The Mac's own dependencies (rustls with `ring`) are outside that check.
@@ -55,4 +55,4 @@ Put the `yt-dlp.exe` named in `scripts/yt-dlp-licence.txt` into a folder `tools`
 bash scripts/build-release.sh
 ```
 
-It makes `dist/Tidepull-Setup.exe` and tries it out in a scratch folder.
+It makes `dist/EyeDM-Setup.exe` and tries it out in a scratch folder.

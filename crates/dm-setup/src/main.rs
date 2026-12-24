@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-//! `tidepull-setup.exe` with files packed into it installs; without them it is `Uninstall.exe`.
+//! `eyedm-setup.exe` with files packed into it installs; without them it is `Uninstall.exe`.
 use dm_setup::args::{self, Args, HELP};
 use dm_setup::places::Places;
 use dm_setup::resource::{own, Id, RT_RCDATA};
@@ -22,7 +22,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(f) => {
             if !silent && !f.shown && f.code != code::CANCELLED {
-                wizard::message("Tidepull Setup", &f.text);
+                wizard::message("EyeDM Setup", &f.text);
             }
             ExitCode::from(f.code)
         }
@@ -33,7 +33,7 @@ fn run(a: &Args, given: &[String]) -> Res<()> {
     let bad = |t: String| Fail::new(code::BAD_ARGUMENTS, t);
     if a.help {
         if !a.silent {
-            wizard::message("Tidepull Setup", HELP);
+            wizard::message("EyeDM Setup", HELP);
         }
         return Ok(());
     }

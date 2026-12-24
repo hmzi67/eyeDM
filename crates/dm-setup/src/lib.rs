@@ -1,4 +1,4 @@
-//! Installer and uninstaller of Tidepull: per user, no administrator rights.
+//! Installer and uninstaller of EyeDM: per user, no administrator rights.
 pub mod app;
 pub mod args;
 pub mod desktop;
@@ -19,13 +19,13 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
-pub const PRODUCT: &str = "Tidepull";
-pub const APP_EXE: &str = "Tidepull.exe";
-pub const HOST_EXE: &str = "tidepull-host.exe";
+pub const PRODUCT: &str = "EyeDM";
+pub const APP_EXE: &str = "EyeDM.exe";
+pub const HOST_EXE: &str = "eyedm-host.exe";
 /// Gets videos from streaming sites. A program of its own that also updates itself.
 pub const YTDLP: &str = r"tools\yt-dlp.exe";
 pub const UNINSTALL_EXE: &str = "Uninstall.exe";
-pub const HOST_NAME: &str = "com.tidepull.host";
+pub const HOST_NAME: &str = "com.eyedm.host";
 pub const EXTENSION_ID: &str = "clpjlmjhljigfionkipgjlipjngpiggg";
 pub const GUIDE: &str = "browser-addon.html";
 
@@ -37,7 +37,7 @@ pub mod code {
     pub const BAD_ARGUMENTS: u8 = 2;
     /// The folder is dangerous, in use for something else, or not an installation.
     pub const FOLDER: u8 = 3;
-    /// Tidepull is running and did not close.
+    /// EyeDM is running and did not close.
     pub const APP_RUNNING: u8 = 4;
     pub const CANCELLED: u8 = 5;
     /// Another setup or uninstaller is at work.

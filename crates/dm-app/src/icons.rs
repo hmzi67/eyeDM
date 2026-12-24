@@ -408,7 +408,7 @@ mod tests {
         }
         fn files() -> Vec<(std::path::PathBuf, Vec<u8>)> {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-            let mut v = vec![(dir.join("tidepull.ico"), ico())];
+            let mut v = vec![(dir.join("eyedm.ico"), ico())];
             v.extend([16, 32, 48, 128].map(|n| (dir.join(format!("icon-{n}.png")), png(n))));
             v
         }

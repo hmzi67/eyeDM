@@ -1,5 +1,5 @@
-// The add-on, the real tidepull-host.exe and the real app. Start it with hidden-desktop.ps1.
-// Needs copies of both programs and a tidepull-host.dev.json with its own data_dir in LAB\real.
+// The add-on, the real eyedm-host.exe and the real app. Start it with hidden-desktop.ps1.
+// Needs copies of both programs and a eyedm-host.dev.json with its own data_dir in LAB\real.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -8,13 +8,13 @@ import * as L from './lab.js';
 
 const REAL = join(L.ROOT, 'real');
 const ps = (...a) => execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...a], { encoding: 'utf8', windowsHide: true }).trim();
-const pids = () => ps('-Command', `Get-Process Tidepull -ErrorAction SilentlyContinue | Where-Object Path -eq '${join(REAL, 'Tidepull.exe')}' | ForEach-Object Id; exit 0`).split(/\s+/).filter(Boolean).map(Number);
+const pids = () => ps('-Command', `Get-Process EyeDM -ErrorAction SilentlyContinue | Where-Object Path -eq '${join(REAL, 'EyeDM.exe')}' | ForEach-Object Id; exit 0`).split(/\s+/).filter(Boolean).map(Number);
 const windows = (pid, png = '') => ps('-File', join(L.here, 'windows.ps1'), '-ProcessId', String(pid), ...(png ? ['-Png', png] : [])).split(/\r?\n/).filter(Boolean);
 
 assert.deepEqual(pids(), [], 'no copy left over');
 const site = await L.startSite();
-const json = join(REAL, 'com.tidepull.host.json');
-writeFileSync(json, JSON.stringify({ name: 'com.tidepull.host', description: 'test', path: join(REAL, 'tidepull-host.exe'), type: 'stdio', allowed_origins: [`chrome-extension://${L.ID}/`] }));
+const json = join(REAL, 'com.eyedm.host.json');
+writeFileSync(json, JSON.stringify({ name: 'com.eyedm.host', description: 'test', path: join(REAL, 'eyedm-host.exe'), type: 'stdio', allowed_origins: [`chrome-extension://${L.ID}/`] }));
 await L.registerHost(json);
 process.on('exit', L.unregisterHost);
 const b = await L.Browser.start();

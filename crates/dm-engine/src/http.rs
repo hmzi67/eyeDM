@@ -86,7 +86,7 @@ pub fn make_agent(
         .max_redirects(0)
         // Always set, or ureq would pick up a proxy from the environment.
         .proxy(proxy)
-        .user_agent(concat!("Tidepull/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("EyeDM/", env!("CARGO_PKG_VERSION")))
         .accept_encoding("identity")
         .timeout_resolve(Some(Duration::from_secs(15)))
         .timeout_connect(Some(Duration::from_secs(20)))

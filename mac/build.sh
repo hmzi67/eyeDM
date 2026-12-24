@@ -17,11 +17,11 @@ out="$CARGO_TARGET_DIR/release"
 rm -rf "$app.new"
 mkdir -p "$app.new/Contents/MacOS" "$app.new/Contents/Resources"
 xcrun swiftc -O -wmo -swift-version 6 -target "$arch-apple-macos$MACOSX_DEPLOYMENT_TARGET" \
-    -import-objc-header mac/tidepull.h mac/App/*.swift "$out/libdm_mac.a" \
+    -import-objc-header mac/eyedm.h mac/App/*.swift "$out/libdm_mac.a" \
     -framework AppKit -framework AVFoundation -framework Security -framework SystemConfiguration \
     -Xlinker -dead_strip -o "$app.new/Contents/MacOS/EyeDM"
 strip -x "$app.new/Contents/MacOS/EyeDM"
-cp "$out/tidepull-host" "$app.new/Contents/MacOS/"
+cp "$out/eyedm-host" "$app.new/Contents/MacOS/"
 sed "s/VERSION/$version/; s/MINIMUM/$MACOSX_DEPLOYMENT_TARGET/" mac/Info.plist >"$app.new/Contents/Info.plist"
 cp LICENSE mac/THIRD-PARTY-LICENSES.txt mac/brand/*.mov mac/brand/eye-*.png "$app.new/Contents/Resources/"
 cp -R extension "$app.new/Contents/Resources/extension"
@@ -36,7 +36,7 @@ done
 iconutil -c icns "$icons" -o "$app.new/Contents/Resources/EyeDM.icns"
 
 # Signed for this Mac only; others will want Apple's notarisation.
-codesign --force --sign - "$app.new/Contents/MacOS/tidepull-host"
+codesign --force --sign - "$app.new/Contents/MacOS/eyedm-host"
 codesign --force --sign - "$app.new"
 codesign --verify --strict "$app.new"
 rm -rf "$app"

@@ -12,7 +12,7 @@ public static class D {
   [DllImport("kernel32")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
   [DllImport("kernel32")] static extern bool GetExitCodeProcess(IntPtr h, out int c);
   public static int Run(string cmd) {
-    string name = "tidepull-test-" + System.Diagnostics.Process.GetCurrentProcess().Id;
+    string name = "eyedm-test-" + System.Diagnostics.Process.GetCurrentProcess().Id;
     IntPtr d = CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
     if (d == IntPtr.Zero) return 97;
     var s = new SI(); s.cb = Marshal.SizeOf(typeof(SI)); s.desktop = "WinSta0\\" + name; PI o;

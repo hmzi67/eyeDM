@@ -8,7 +8,7 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SelectClipRgn};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-pub const CLASS: &str = "TidepullSegments";
+pub const CLASS: &str = "EyeDMSegments";
 type Data = (Option<u64>, Vec<SegmentView>);
 thread_local! {
     static DATA: RefCell<HashMap<isize, Data>> = RefCell::new(HashMap::new());

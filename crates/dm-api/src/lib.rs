@@ -46,7 +46,7 @@ pub struct RequestSpec {
     pub credentials: Option<Credentials>,
     /// From the browser. Each is sent only to the scheme, host and port of its `url`.
     pub cookies: Vec<SiteCookies>,
-    /// The browser's own, for sites that tie a link to it. None = Tidepull's.
+    /// The browser's own, for sites that tie a link to it. None = EyeDM's.
     pub user_agent: Option<String>,
 }
 /// The value of a Cookie header, as the browser would send it to `url`.

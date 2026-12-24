@@ -1,4 +1,4 @@
-Tidepull is built from the Rust standard library (MIT or Apache-2.0, https://github.com/rust-lang/rust)
+EyeDM is built from the Rust standard library (MIT or Apache-2.0, https://github.com/rust-lang/rust)
 and the libraries below.
 
 aead 0.5.2  (MIT OR Apache-2.0)  https://github.com/RustCrypto/traits

@@ -14,7 +14,7 @@ const RETRY: Duration = Duration::from_secs(3);
 pub fn check(raw: &str, p: &Places) -> Res<PathBuf> {
     let dir = check_dir(raw, p).map_err(|t| Fail::new(code::FOLDER, t))?;
     if Manifest::read(&dir).is_none() {
-        let t = format!("Tidepull is not installed in\n{}", dir.display());
+        let t = format!("EyeDM is not installed in\n{}", dir.display());
         return Err(Fail::new(code::FOLDER, t));
     }
     Ok(dir)
@@ -26,7 +26,7 @@ pub struct Kept {
     pub data: Option<PathBuf>,
 }
 
-/// Tidepull must be closed.
+/// EyeDM must be closed.
 pub fn uninstall(p: &Places, dir: &Path, delete_data: bool, log: &Log) -> Res<Kept> {
     log.line(format!("removing {}", dir.display()));
     let Some(list) = Manifest::read(dir) else {
@@ -158,7 +158,7 @@ fn aside(p: &Places, dir: &Path, rel: &str, log: &Log) -> io::Result<()> {
     if !m.is_file() || win::is_link(&m) || !win::in_use(&f) {
         return Err(io::Error::other("not a running program"));
     }
-    let to = p.temp.join(format!("tidepull-old-{:x}.exe", unique()));
+    let to = p.temp.join(format!("eyedm-old-{:x}.exe", unique()));
     fs::create_dir_all(&p.temp)?;
     win::move_on_drive(&f, &to)?;
     log.line(format!(
@@ -177,9 +177,9 @@ fn copy_name(n: &str) -> bool {
     let Some(n) = n.strip_suffix(".exe") else {
         return false;
     };
-    match n.strip_prefix("tidepull-uninstall-") {
+    match n.strip_prefix("eyedm-uninstall-") {
         Some(r) => r.split_once('-').is_some_and(|(a, b)| digits(a) && hex(b)),
-        None => n.strip_prefix("tidepull-old-").is_some_and(hex),
+        None => n.strip_prefix("eyedm-old-").is_some_and(hex),
     }
 }
 /// Says so itself, in its version resource. Nothing of it is run.
@@ -191,7 +191,7 @@ fn made_by_us(exe: &Path) -> bool {
             .collect::<Vec<u8>>()
     };
     let has = |v: &[u8], s: &str| v.windows(units(s).len()).any(|w| w == units(s));
-    v.is_ok_and(|v| v.is_some_and(|v| has(&v, "ProductName") && has(&v, "Tidepull")))
+    v.is_ok_and(|v| v.is_some_and(|v| has(&v, "ProductName") && has(&v, "EyeDM")))
 }
 /// Deletes copies of ours that earlier runs left in the temporary folder: hosts that still ran
 /// then, and an uninstaller that did not vanish. Young ones may be about to start.
@@ -311,7 +311,7 @@ pub fn start_copy(p: &Places, dir: &Path, args: &[String]) -> Res<()> {
     let id = std::process::id();
     let copy = p
         .temp
-        .join(format!("tidepull-uninstall-{id}-{:x}.exe", unique()));
+        .join(format!("eyedm-uninstall-{id}-{:x}.exe", unique()));
     let fail = |e: io::Error| Fail::io("The uninstaller could not start from", &copy, &e);
     let me = std::env::current_exe().map_err(fail)?;
     fs::create_dir_all(&p.temp).map_err(fail)?;

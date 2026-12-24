@@ -89,7 +89,7 @@ private struct OptionsForm: View {
     }
 
     private static func openTools() {
-        let dir = URL.applicationSupportDirectory.appending(path: "Tidepull/tools")
+        let dir = URL.applicationSupportDirectory.appending(path: "EyeDM/tools")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         NSWorkspace.shared.open(dir)
     }

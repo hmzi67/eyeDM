@@ -7,10 +7,10 @@ pub const HELP: &str = "\
 /D=<folder>  where to install (quote the whole option if it has spaces)\n\
 /NODESKTOP  no desktop shortcut\n\
 /NOSTART  no Start menu shortcut\n\
-/AUTOSTART  start Tidepull when signing in to Windows\n\
+/AUTOSTART  start EyeDM when signing in to Windows\n\
 /BROWSERS=<list>  chrome,edge,brave,chromium or none\n\
-/RUN  start Tidepull after /S\n\
-/WAIT=<seconds>  how long /S waits for a running Tidepull to close (60)\n\
+/RUN  start EyeDM after /S\n\
+/WAIT=<seconds>  how long /S waits for a running EyeDM to close (60)\n\
 /DELETEDATA  uninstall only: also delete settings and unfinished downloads\n\
 /LOG=<file>  write what is done to a file";
 
@@ -154,7 +154,7 @@ mod tests {
     }
     #[test]
     fn test_options_need_the_switch() {
-        let (r, d) = ("/TESTREG=Software\\TidepullTest\\a", "/TESTROOT=C:\\t");
+        let (r, d) = ("/TESTREG=Software\\EyeDMTest\\a", "/TESTROOT=C:\\t");
         assert!(p(&["/TESTMODE", r, d]).unwrap().test.is_some());
         for v in [
             &[r, d][..],
@@ -165,7 +165,7 @@ mod tests {
             &["/TESTMODE", r],
             &["/TESTMODE", d],
             &["/TESTMODE", d, "/TESTREG=Software\\Microsoft"],
-            &["/TESTMODE", d, "/TESTREG=Software\\TidepullTest\\a\\..\\b"],
+            &["/TESTMODE", d, "/TESTREG=Software\\EyeDMTest\\a\\..\\b"],
             &["/TESTMODE", r, "/TESTROOT=here"],
         ] {
             assert!(p(v).is_err(), "{v:?}");

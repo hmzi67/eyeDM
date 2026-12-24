@@ -140,7 +140,7 @@ mod tests {
     use super::*;
     #[test]
     fn save_and_load() {
-        let d = std::env::temp_dir().join(format!("tidepull-ui-test-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("eyedm-ui-test-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let mut u = UiSettings {
             sort: SortBy::Rate,

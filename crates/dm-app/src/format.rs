@@ -198,7 +198,7 @@ fn video_error(e: &VideoError) -> String {
             "the video tool ffmpeg is missing, and this quality needs it. Choose another one."
                 .into()
         }
-        ToolMissing => "the video tool is missing. Install Tidepull again.".into(),
+        ToolMissing => "the video tool is missing. Install EyeDM again.".into(),
         FfmpegMissing => {
             "ffmpeg.exe is missing, and this quality needs it. Choose another one.".into()
         }

@@ -17,24 +17,33 @@ fn random<const N: usize>() -> Option<[u8; N]> {
 /// signature each time, so these have a fixed key.
 #[cfg(debug_assertions)]
 fn load() -> Option<[u8; 32]> {
-    Some(*b"tidepull: only for debug builds!")
+    Some(*b"eyedm: only for all debug builds")
 }
 
 #[cfg(not(debug_assertions))]
 fn load() -> Option<[u8; 32]> {
     use security_framework::passwords::{get_generic_password, set_generic_password};
     const NOT_FOUND: i32 = -25300;
-    const NAME: (&str, &str) = ("Tidepull", "Saved logins");
-    match get_generic_password(NAME.0, NAME.1) {
-        Ok(k) => k.try_into().ok(),
-        // Only then: a new key would make everything saved before unreadable.
-        Err(e) if e.code() == NOT_FOUND => {
-            let k = random()?;
-            set_generic_password(NAME.0, NAME.1, &k).ok()?;
-            Some(k)
+    const ACCOUNT: &str = "Saved logins";
+    // The second is what the app was called before.
+    for name in ["EyeDM", "Tidepull"] {
+        match get_generic_password(name, ACCOUNT) {
+            Ok(k) => {
+                let k: [u8; 32] = k.try_into().ok()?;
+                if name != "EyeDM" {
+                    // If this fails, the old one is still there the next time.
+                    let _ = set_generic_password("EyeDM", ACCOUNT, &k);
+                }
+                return Some(k);
+            }
+            Err(e) if e.code() == NOT_FOUND => {}
+            Err(_) => return None,
         }
-        Err(_) => None,
     }
+    // Only now: a new key would make everything saved before unreadable.
+    let k = random()?;
+    set_generic_password("EyeDM", ACCOUNT, &k).ok()?;
+    Some(k)
 }
 
 /// Asked for once, also if the answer was no: each time may show a question to the user.

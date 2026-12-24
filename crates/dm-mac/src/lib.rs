@@ -1,5 +1,5 @@
 //! The engine and the browser's messages, for the Mac app in `mac/`. A few C functions that
-//! take and give JSON; the header is `mac/tidepull.h`.
+//! take and give JSON; the header is `mac/eyedm.h`.
 #![cfg(target_os = "macos")]
 
 mod core;
@@ -50,7 +50,7 @@ use crate::core::Core;
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 static CORE: OnceLock<Arc<Core>> = OnceLock::new();
@@ -69,6 +69,14 @@ unsafe fn text(p: *const c_char) -> Option<String> {
     (!p.is_null()).then(|| CStr::from_ptr(p).to_string_lossy().into_owned())
 }
 
+/// Moves the folder from when the app was called Tidepull, unless there is a new one.
+fn take_over(old: &Path, new: &Path) -> std::io::Result<()> {
+    if old.is_dir() && !new.exists() {
+        std::fs::rename(old, new)?;
+    }
+    Ok(())
+}
+
 /// Starts everything; once per run, and not on the main thread: it reads the disk and perhaps the
 /// keychain. `wake` is called from any thread when `tp_drain` has something new.
 /// Gives `{"error": ...}` or the first state.
@@ -81,7 +89,19 @@ pub unsafe extern "C" fn tp_start(data_dir: *const c_char, wake: extern "C" fn()
     libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     let dir = text(data_dir).map(PathBuf::from);
     answer(|| {
-        let dir = dir.unwrap_or_else(dm_api::browser::default_data_dir);
+        let dir = match dir {
+            Some(d) => d,
+            None => {
+                let d = dm_api::browser::default_data_dir();
+                let old = d.with_file_name("Tidepull");
+                if let Err(e) = take_over(&old, &d) {
+                    // Going on would show an empty list and hide the old one for good.
+                    let e = format!("The folder {} could not be renamed: {e}", old.display());
+                    return Some(json!({ "error": e }));
+                }
+                d
+            }
+        };
         Some(match Core::start(dir.clone(), Arc::new(move || wake())) {
             Ok(c) => {
                 let state = c.state();
@@ -137,5 +157,32 @@ pub extern "C" fn tp_shutdown() {
 pub unsafe extern "C" fn tp_free(p: *mut c_char) {
     if !p.is_null() {
         drop(CString::from_raw(p));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_over;
+    use std::fs;
+
+    #[test]
+    fn the_old_folder_is_taken_over_once() {
+        let root = std::env::temp_dir().join(format!("eyedm-move-{}", std::process::id()));
+        let (old, new) = (root.join("Tidepull"), root.join("EyeDM"));
+        fs::create_dir_all(&root).unwrap();
+        take_over(&old, &new).unwrap();
+        assert!(!new.exists());
+
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("queues.json"), "mine").unwrap();
+        take_over(&old, &new).unwrap();
+        assert!(!old.exists());
+        assert_eq!(fs::read(new.join("queues.json")).unwrap(), b"mine");
+
+        // Both there: neither is touched.
+        fs::create_dir(&old).unwrap();
+        take_over(&old, &new).unwrap();
+        assert!(old.exists() && new.join("queues.json").exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 }

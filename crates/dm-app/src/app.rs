@@ -294,7 +294,7 @@ impl App {
                 let name = id.and_then(|i| self.download(i)).map(|i| i.file_name);
                 let text = crate::format::sentence(&crate::format::error(&error));
                 let text = name.map_or(text.clone(), |n| format!("{n}\n\n{text}"));
-                ui::small::news("Tidepull could not do that", &text);
+                ui::small::news("EyeDM could not do that", &text);
                 id.into_iter().for_each(ui::prompts::refused);
             }
         }

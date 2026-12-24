@@ -255,7 +255,7 @@ pub struct Record {
     /// The browser's cookies: DPAPI blob, hex. Gone once the download is complete.
     #[serde(default)]
     pub cookies: Option<String>,
-    /// The browser's own; None = Tidepull's. Gone once the download is complete.
+    /// The browser's own; None = EyeDM's. Gone once the download is complete.
     #[serde(default)]
     pub user_agent: Option<String>,
     pub dir: PathBuf,

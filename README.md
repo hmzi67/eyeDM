@@ -49,8 +49,7 @@ and picks up where it stopped after an interruption. It is a small native progra
 | Your own file types and folder for each category | ✅ | ✅ |
 | Light and dark theme | ✅ | – |
 
-The pictures show the Mac app. The Windows app looks different and is still called **Tidepull**, the
-project's earlier name; so are some folders on a Mac.
+The pictures show the Mac app. The Windows app looks different.
 
 ## Install on a Mac
 
@@ -69,7 +68,7 @@ mac/install.sh   # puts it in ~/Applications and registers it with your browsers
 **2. Add the browser add-on**
 
 1. Open the browser's extensions page, such as `chrome://extensions`, and turn on **Developer mode**.
-2. Choose **Load unpacked** and pick `~/Library/Application Support/Tidepull/extension`.
+2. Choose **Load unpacked** and pick `~/Library/Application Support/EyeDM/extension`.
    In the file dialog, <kbd>⌘</kbd><kbd>⇧</kbd><kbd>G</kbd> lets you paste that path.
 
 **3. For videos** (optional)
@@ -82,6 +81,8 @@ brew install yt-dlp ffmpeg
 <summary>Updating, removing and the keychain question</summary>
 
 - **Update:** quit EyeDM, run `git pull`, then both scripts again. Reload the add-on on the extensions page.
+- **Installed when it was still called Tidepull?** `mac/install.sh` takes over your list and settings. Then remove
+  the add-on in your browser and load it again from the folder above.
 - **Remove:** `mac/install.sh --uninstall`. Your downloads and the list stay.
 - **Keychain:** logins are encrypted with a key in the keychain. After you build a new version, macOS asks
   once whether it may use that key; choose *Always Allow*.
@@ -151,8 +152,8 @@ flowchart TB
 More to read: [how the browser part works](docs/BROWSER.md), [how videos work](docs/VIDEO.md),
 [tests and pull requests](CONTRIBUTING.md), [security](SECURITY.md).
 
-Settings and unfinished downloads are kept in `~/Library/Application Support/Tidepull` on a Mac and in
-`%LOCALAPPDATA%\Tidepull` on Windows, where cookies and logins are encrypted with Windows' own data protection.
+Settings and unfinished downloads are kept in `~/Library/Application Support/EyeDM` on a Mac and in
+`%LOCALAPPDATA%\EyeDM` on Windows, where cookies and logins are encrypted with Windows' own data protection.
 
 ### Build on Windows
 
@@ -164,7 +165,7 @@ rustup toolchain install stable-x86_64-pc-windows-gnu
 cargo +stable-x86_64-pc-windows-gnu build --release
 ```
 
-This makes `target/release/tidepull.exe`. Start it with `--mock` to see the window with sample data.
+This makes `target/release/eyedm.exe`. Start it with `--mock` to see the window with sample data.
 
 ## Credits and licence
 

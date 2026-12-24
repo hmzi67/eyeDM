@@ -154,11 +154,11 @@ impl Dialog for Refresh {
             STEPS,
             if page {
                 "Some links stop working after a while. Open the page this file came from and \
-                 start the download there again. Tidepull notices it and continues where it \
+                 start the download there again. EyeDM notices it and continues where it \
                  stopped."
             } else {
                 "Some links stop working after a while. Start the download again on the page \
-                 this file came from. Tidepull notices it and continues where it stopped."
+                 this file came from. EyeDM notices it and continues where it stopped."
             },
         );
         self.refresh(w);

@@ -157,7 +157,7 @@ const PROGRESS: &str = "msctls_progress32";
 struct Report {
     window: isize,
     stop: AtomicBool,
-    /// While waiting for Tidepull to close, Cancel goes back; later it is too late.
+    /// While waiting for EyeDM to close, Cancel goes back; later it is too late.
     may_stop: AtomicBool,
 }
 impl Report {
@@ -410,7 +410,7 @@ impl Ui {
         };
         let running = app::is_running(&dir);
         if running {
-            let t = "Tidepull is running and has to be closed first. It saves its list, and \
+            let t = "EyeDM is running and has to be closed first. It saves its list, and \
                      downloads that can be resumed go on from where they were.\n\nClose it now?";
             if !self.ask(t, MB_OKCANCEL | MB_ICONQUESTION) {
                 return;
@@ -420,7 +420,7 @@ impl Ui {
         self.set(
             id::STATUS,
             if running {
-                "Waiting for Tidepull to close. It may ask you about running downloads."
+                "Waiting for EyeDM to close. It may ask you about running downloads."
             } else {
                 self.task.verb().1
             },
@@ -476,7 +476,7 @@ impl Ui {
             (id::CANCEL, _) => self.end(),
             (id::BROWSE, Page::Start) => {
                 let now = self.get(id::FOLDER);
-                let title = "Choose where to install Tidepull";
+                let title = "Choose where to install EyeDM";
                 if let Some(d) = shell::pick_folder(self.h.get() as isize, title, Path::new(&now)) {
                     // A folder with other things in it gets one of our own inside.
                     let used = std::fs::read_dir(&d).is_ok_and(|mut d| d.next().is_some());
@@ -624,16 +624,16 @@ impl Install {
 }
 impl Task for Install {
     fn title(&self) -> &'static str {
-        "Tidepull Setup"
+        "EyeDM Setup"
     }
     fn heading(&self, p: Page) -> String {
         let new = &self.payload.version;
         match (p, &self.old) {
-            (Page::Done, _) => format!("Tidepull {new} is installed"),
-            (Page::Failed, _) => "Tidepull could not be installed".into(),
-            (_, None) => format!("Install Tidepull {new}"),
-            (_, Some(o)) if o == new => format!("Install Tidepull {new} again"),
-            (_, Some(o)) => format!("Update Tidepull from {o} to {new}"),
+            (Page::Done, _) => format!("EyeDM {new} is installed"),
+            (Page::Failed, _) => "EyeDM could not be installed".into(),
+            (_, None) => format!("Install EyeDM {new}"),
+            (_, Some(o)) if o == new => format!("Install EyeDM {new} again"),
+            (_, Some(o)) => format!("Update EyeDM from {o} to {new}"),
         }
     }
     fn verb(&self) -> (&'static str, &'static str) {
@@ -648,7 +648,7 @@ impl Task for Install {
         let s = Page::Start;
         let mb = (self.size as f64 / 1048576.0 * 10.0).ceil() / 10.0;
         let hint = match self.old {
-            Some(_) => "To use another folder, uninstall Tidepull first.".into(),
+            Some(_) => "To use another folder, uninstall EyeDM first.".into(),
             None => format!("Takes {mb:.1} MB. Administrator rights are not needed."),
         };
         let edit = ES_AUTOHSCROLL as u32 | TAB;
@@ -666,13 +666,13 @@ impl Task for Install {
             check(
                 s,
                 id::START_MENU,
-                "Add Tidepull to the Start &menu",
+                "Add EyeDM to the Start &menu",
                 (10, 96, 270, 10),
             ),
             check(
                 s,
                 id::LOGIN,
-                "Start Tidepull when I si&gn in to Windows",
+                "Start EyeDM when I si&gn in to Windows",
                 (10, 109, 270, 10),
             ),
             label(s, -1, "Connect to:", (10, 127, 270, 10)),
@@ -691,12 +691,12 @@ impl Task for Install {
             label(
                 s,
                 -1,
-                "Each browser also needs Tidepull's add-on. Browsers let only you add it; the \
+                "Each browser also needs EyeDM's add-on. Browsers let only you add it; the \
                  last page can show you how.",
                 (10, 153, 270, 20),
             ),
             para(Page::Done, id::TEXT, "", (10, 42, 270, 62)),
-            check(Page::Done, id::RUN, "&Start Tidepull", (10, 112, 270, 10)),
+            check(Page::Done, id::RUN, "&Start EyeDM", (10, 112, 270, 10)),
             check(
                 Page::Done,
                 id::GUIDE,
@@ -756,8 +756,8 @@ impl Task for Install {
                         _ => names.concat(),
                     };
                     format!(
-                        "{names} can now talk to Tidepull.\n\nOne step is left, and only you can \
-                         do it: add Tidepull's add-on in the browser. Until then, downloads stay \
+                        "{names} can now talk to EyeDM.\n\nOne step is left, and only you can \
+                         do it: add EyeDM's add-on in the browser. Until then, downloads stay \
                          in the browser. It takes about a minute, once in each browser."
                     )
                 }
@@ -807,13 +807,13 @@ pub fn uninstall(p: Places, dir: PathBuf, delete_data: bool, log: Arc<Log>) -> R
 }
 impl Task for Remove {
     fn title(&self) -> &'static str {
-        "Uninstall Tidepull"
+        "Uninstall EyeDM"
     }
     fn heading(&self, p: Page) -> String {
         match p {
-            Page::Done => "Tidepull has been removed",
-            Page::Failed => "Tidepull could not be removed completely",
-            _ => "Remove Tidepull from this computer",
+            Page::Done => "EyeDM has been removed",
+            Page::Failed => "EyeDM could not be removed completely",
+            _ => "Remove EyeDM from this computer",
         }
         .into()
     }
@@ -822,7 +822,7 @@ impl Task for Remove {
     }
     fn controls(&self) -> Vec<Ctl> {
         let s = Page::Start;
-        let t = format!("Tidepull will be removed from\n{}", self.dir.display());
+        let t = format!("EyeDM will be removed from\n{}", self.dir.display());
         vec![
             para(s, -1, &t, (10, 42, 270, 42)),
             check(
@@ -849,7 +849,7 @@ impl Task for Remove {
         let job: Job = Box::new(move |r| {
             r.wait_for_app(&dir, &log)?;
             let kept = uninstall::uninstall(&p, &dir, data, &log)?;
-            let mut t = "In each browser where you added Tidepull's add-on, remove it on the \
+            let mut t = "In each browser where you added EyeDM's add-on, remove it on the \
                          browser's page for add-ons."
                 .to_owned();
             if let Some(d) = kept.folder {

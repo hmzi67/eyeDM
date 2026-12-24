@@ -1,10 +1,10 @@
-//! The real program over real pipes, in a folder without Tidepull.exe.
+//! The real program over real pipes, in a folder without EyeDM.exe.
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn start() -> Child {
-    Command::new(env!("CARGO_BIN_EXE_tidepull-host"))
+    Command::new(env!("CARGO_BIN_EXE_eyedm-host"))
         // Browsers pass who is asking and a window; neither may matter.
         .args([
             "chrome-extension://clpjlmjhljigfionkipgjlipjngpiggg/",

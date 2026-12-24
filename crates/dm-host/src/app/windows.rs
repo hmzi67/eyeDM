@@ -7,9 +7,9 @@ use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// Installed as Tidepull.exe; Windows does not mind the case.
+/// Installed as EyeDM.exe; Windows does not mind the case.
 pub fn program(me: &Path) -> Option<PathBuf> {
-    Some(me.with_file_name("Tidepull.exe"))
+    Some(me.with_file_name("EyeDM.exe"))
 }
 
 /// The hidden window of the running program.
@@ -103,10 +103,10 @@ mod tests {
     use windows_sys::Win32::System::SystemInformation::GetTickCount64;
     #[test]
     fn command_lines() {
-        let exe = Path::new("C:\\Program Files\\T\\Tidepull.exe");
+        let exe = Path::new("C:\\Program Files\\T\\EyeDM.exe");
         assert_eq!(
             command_line(exe, &Dev::default()),
-            "\"C:\\Program Files\\T\\Tidepull.exe\" --minimized"
+            "\"C:\\Program Files\\T\\EyeDM.exe\" --minimized"
         );
         let dev: Dev = serde_json::from_str(r#"{"data_dir":"D:\\x y\\","quiet":true}"#).unwrap();
         assert!(command_line(exe, &dev)
@@ -125,7 +125,7 @@ mod tests {
     }
     #[test]
     fn answers_within_ten_seconds() {
-        let dir = std::env::temp_dir().join(format!("tidepull-host-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("eyedm-host-test-{}", std::process::id()));
         let desk = wide(dir.file_name().unwrap());
         let title = wide(instance_name(&dir));
         let enter = move || unsafe {
@@ -156,7 +156,7 @@ mod tests {
         let took = std::thread::spawn(move || {
             enter();
             let p = Place {
-                exe: "Q:\\none\\Tidepull.exe".into(),
+                exe: "Q:\\none\\EyeDM.exe".into(),
                 dev: Dev {
                     data_dir: Some(dir),
                     quiet: true,

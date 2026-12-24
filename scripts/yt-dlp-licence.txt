@@ -1,8 +1,8 @@
 yt-dlp, the program in this folder
 ==================================
 
-yt-dlp.exe is a separate program. It is not part of Tidepull and was not written by its makers.
-Tidepull starts it as a program of its own to get videos from streaming sites. The file is the
+yt-dlp.exe is a separate program. It is not part of EyeDM and was not written by its makers.
+EyeDM starts it as a program of its own to get videos from streaming sites. The file is the
 one published by the yt-dlp project, unchanged. It can later update itself.
 
 Project:   https://github.com/yt-dlp/yt-dlp
@@ -23,7 +23,7 @@ https://github.com/yt-dlp/yt-dlp/blob/2026.12.12/THIRD_PARTY_LICENSES.txt
 
 There is no warranty, to the extent permitted by law.
 
-You may delete yt-dlp.exe; Tidepull then works without videos from streaming sites.
+You may delete yt-dlp.exe; EyeDM then works without videos from streaming sites.
 
 ----------------------------------------------------------------------------------------------
 

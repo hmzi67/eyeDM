@@ -13,7 +13,7 @@ path = "src/lib.rs"
 
 # The installer, and (without files packed into it) the uninstaller.
 [[bin]]
-name = "tidepull-setup"
+name = "eyedm-setup"
 path = "src/main.rs"
 
 # Build-time helper: icon and version stamping, packing, checks. Never shipped.

@@ -1,8 +1,8 @@
-// Stands in for tidepull-host.exe. How it answers comes from mode.json beside the log.
+// Stands in for eyedm-host.exe. How it answers comes from mode.json beside the log.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const dir = process.env.TIDEPULL_FAKE_DIR;
+const dir = process.env.EYEDM_FAKE_DIR;
 const log = (o) => appendFileSync(join(dir, 'host.jsonl'), `${JSON.stringify({ t: Date.now(), ...o })}\n`);
 let buf = Buffer.alloc(0);
 const reply = (o) => {

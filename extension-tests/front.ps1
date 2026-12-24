@@ -6,5 +6,5 @@ Add-Type 'using System; using System.Text; using System.Runtime.InteropServices;
 $end = (Get-Date).AddSeconds([int]$args[0]); $last = ''
 while ((Get-Date) -lt $end) { $h = [F]::GetForegroundWindow(); $p = 0; [void][F]::GetWindowThreadProcessId($h, [ref]$p)
   $n = (Get-Process -Id $p -ErrorAction SilentlyContinue).Path; if ("$p" -ne $last) { $last = "$p"; $t = ''
-  if ($n -like '*ms-playwright*' -or $n -like '*tidepull-lab*') { $s = New-Object Text.StringBuilder 200; [void][F]::GetWindowText($h, $s, 200); $t = $s.ToString() } else { $n = 'another program' }
+  if ($n -like '*ms-playwright*' -or $n -like '*eyedm-lab*') { $s = New-Object Text.StringBuilder 200; [void][F]::GetWindowText($h, $s, 200); $t = $s.ToString() } else { $n = 'another program' }
   "$(Get-Date -Format HH:mm:ss.fff) $p $n | $t" }; Start-Sleep -Milliseconds 100 }

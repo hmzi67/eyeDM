@@ -22,7 +22,7 @@ pub struct Child {
 impl Desktop {
     /// Also makes it the desktop of the calling thread, which must not have windows yet.
     pub fn new(name: &str) -> io::Result<Desktop> {
-        let name = format!("tidepull-{name}-{}", std::process::id());
+        let name = format!("eyedm-{name}-{}", std::process::id());
         unsafe {
             let all = GENERIC_ALL;
             let h = CreateDesktopW(wide(&name).as_ptr(), null(), null(), 0, all, null());

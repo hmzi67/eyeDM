@@ -70,14 +70,14 @@ fn dangerous(p: &Path, places: &Places) -> Option<&'static str> {
         return Some("This folder is used by Windows for other things. Choose a folder inside it.");
     }
     if below(p, &places.data) || below(&places.data, p) {
-        return Some("Tidepull keeps its settings there. Choose another folder.");
+        return Some("EyeDM keeps its settings there. Choose another folder.");
     }
     None
 }
 
 /// Checks a folder for installing to or removing from. Does not look at its contents.
 pub fn check_dir(raw: &str, places: &Places) -> Result<PathBuf, String> {
-    let full = || "Give the full path of a folder, such as D:\\Programs\\Tidepull.".to_owned();
+    let full = || "Give the full path of a folder, such as D:\\Programs\\EyeDM.".to_owned();
     let p = Path::new(raw.trim());
     let drive = |p: &Path| {
         matches!(p.components().next(),
@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn names_in_the_list() {
         for ok in [
-            "Tidepull.exe",
+            "EyeDM.exe",
             r"extension\icons\a-1.png",
             "é ü.txt",
             "日本.js",
@@ -284,7 +284,7 @@ mod tests {
     fn dangerous_folders() {
         let p = places(&std::env::temp_dir().join("tp-none"));
         let win = win::windows_dir();
-        let mut bad: Vec<PathBuf> = vec!["C:\\".into(), win.clone(), win.join("Tidepull")];
+        let mut bad: Vec<PathBuf> = vec!["C:\\".into(), win.clone(), win.join("EyeDM")];
         bad.extend(precious());
         bad.extend(precious().iter().filter_map(|q| Some(q.parent()?.into())));
         bad.push(p.data.clone());
@@ -321,7 +321,7 @@ mod tests {
                 "{b:?} {r:?}"
             );
         }
-        let e = check_dir(r"C:\Elsewhere\Tidepull", &p).unwrap_err();
+        let e = check_dir(r"C:\Elsewhere\EyeDM", &p).unwrap_err();
         assert!(e.contains("Test mode"), "{e}");
     }
 }

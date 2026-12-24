@@ -1,4 +1,4 @@
-//! Tidepull's own look: colours, fonts, smooth shapes and the painting of buttons and tabs.
+//! EyeDM's own look: colours, fonts, smooth shapes and the painting of buttons and tabs.
 use super::gdi::{rgb, Font};
 use super::*;
 use std::cell::RefCell;
@@ -293,8 +293,8 @@ pub fn area(dc: HDC, r: &RECT, v: &[f32], color: u32, thick: f32) {
 
 // ---- Controls ----
 
-const TONE: *const u16 = windows_sys::core::w!("TidepullTone");
-const PRIMARY: *const u16 = windows_sys::core::w!("TidepullPrimary");
+const TONE: *const u16 = windows_sys::core::w!("EyeDMTone");
+const PRIMARY: *const u16 = windows_sys::core::w!("EyeDMPrimary");
 const ON_DEEP: usize = 2;
 
 /// How a label looks.

@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! Tidepull: a download manager for Windows.
+//! EyeDM: a download manager for Windows.
 mod app;
 mod args;
 mod format;
@@ -18,7 +18,7 @@ use std::sync::Arc;
 use win32::dialog::Show;
 use win32::{dialog, instance, instance::Incoming, message_box, shell, BoxKind, Wnd};
 
-const APP: &str = "Tidepull";
+const APP: &str = "EyeDM";
 const PING: &[u8] = br#"{"v":1,"type":"ping"}"#;
 
 fn fail(text: &str) -> ExitCode {
@@ -65,7 +65,7 @@ fn main() -> ExitCode {
             instance::Handed::NoAnswer => tries += 10,
         }
         if tries > 60 {
-            return fail("Tidepull is already running but does not answer. Try again in a moment.");
+            return fail("EyeDM is already running but does not answer. Try again in a moment.");
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
     };

@@ -140,7 +140,7 @@ impl TimePage {
         }
         w.item(15).enable(start && w.checked(14));
         w.item(17).enable(on && w.checked(16));
-        w.set(19, "Tidepull must be running at that time. It keeps running next to the clock when its window is closed.");
+        w.set(19, "EyeDM must be running at that time. It keeps running next to the clock when its window is closed.");
     }
     fn read(&self, w: Wnd, q: QueueInfo) -> Result<QueueInfo, &'static str> {
         let mins = |id| {

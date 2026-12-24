@@ -1,8 +1,8 @@
-// Talks to tidepull-host.exe. One port per request: an open port also keeps the service
+// Talks to eyedm-host.exe. One port per request: an open port also keeps the service
 // worker alive until the answer is in.
 import { MAX_MESSAGE_BYTES } from './rules.js';
 
-export const HOST = 'com.tidepull.host';
+export const HOST = 'com.eyedm.host';
 
 // Chrome stops waiting for a held download's file name after 15 seconds, so we give up a little
 // earlier. That still leaves room for the app to start from cold on a slow disk.

@@ -70,7 +70,7 @@ if (!existsSync(cert)) {
   // Its own settings file: Git's is not found outside its shell.
   const conf = join(L.ROOT, 'openssl.cnf');
   writeFileSync(conf, '[req]\ndistinguished_name=dn\n[dn]\n');
-  execFileSync(openssl, ['req', '-config', conf, '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=tidepull-test', '-keyout', key, '-out', cert], { stdio: 'ignore' });
+  execFileSync(openssl, ['req', '-config', conf, '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=eyedm-test', '-keyout', key, '-out', cert], { stdio: 'ignore' });
 }
 const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
   const u = new URL(req.url, `https://${req.headers.host}`);

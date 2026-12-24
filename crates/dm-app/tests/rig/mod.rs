@@ -47,7 +47,7 @@ impl Rig {
     pub fn new() -> Rig {
         static N: AtomicU32 = AtomicU32::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
-        let desk = format!("tidepull-test-{}-{n}", std::process::id());
+        let desk = format!("eyedm-test-{}-{n}", std::process::id());
         let root = std::env::temp_dir().join(&desk);
         let folder = |c: &str, e: &[&str]| {
             let d = root.join("out").join(c);
@@ -95,7 +95,7 @@ impl Rig {
     fn run(&self, args: &str) -> HANDLE {
         let line = format!(
             "\"{}\" --no-shell {} {} --data-dir \"{}\" {args}",
-            env!("CARGO_BIN_EXE_tidepull"),
+            env!("CARGO_BIN_EXE_eyedm"),
             if self.station.is_none() {
                 "--no-clipboard"
             } else {
@@ -131,7 +131,7 @@ impl Rig {
         }
     }
     pub fn main(&self) -> HWND {
-        unsafe { FindWindowW(wide("TidepullMain").as_ptr(), null()) }
+        unsafe { FindWindowW(wide("EyeDMMain").as_ptr(), null()) }
     }
     /// The visible windows on this desktop with their titles.
     pub fn windows(&self) -> Vec<(HWND, String)> {
@@ -175,7 +175,7 @@ impl Rig {
     /// What setup and the menus do.
     pub fn exit(&self) {
         unsafe {
-            let h = FindWindowW(wide("TidepullMain").as_ptr(), null());
+            let h = FindWindowW(wide("EyeDMMain").as_ptr(), null());
             assert!(PostMessageW(h, WM_COMMAND, EXIT, 0) != 0);
         }
         self.gone();

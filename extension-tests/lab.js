@@ -15,14 +15,14 @@ function playwrightChromium() {
   const dir = join(process.env.LOCALAPPDATA ?? '', 'ms-playwright');
   const versions = existsSync(dir) ? readdirSync(dir).filter((n) => /^chromium-\d+$/.test(n)) : [];
   versions.sort((a, b) => Number(b.slice(9)) - Number(a.slice(9)));
-  if (!versions.length) throw new Error('no Chromium: set TIDEPULL_CHROMIUM or run npx playwright install chromium');
+  if (!versions.length) throw new Error('no Chromium: set EYEDM_CHROMIUM or run npx playwright install chromium');
   return join(dir, versions[0], 'chrome-win64', 'chrome.exe');
 }
-const CHROMIUM = process.env.TIDEPULL_CHROMIUM ?? playwrightChromium();
-export const ROOT = process.env.TIDEPULL_LAB
-  ?? join(tmpdir(), 'tidepull-lab');
+const CHROMIUM = process.env.EYEDM_CHROMIUM ?? playwrightChromium();
+export const ROOT = process.env.EYEDM_LAB
+  ?? join(tmpdir(), 'eyedm-lab');
 export const DOWNLOADS = join(ROOT, 'downloads');
-const REG = 'HKCU\\Software\\Chromium\\NativeMessagingHosts\\com.tidepull.host';
+const REG = 'HKCU\\Software\\Chromium\\NativeMessagingHosts\\com.eyedm.host';
 export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 export async function until(what, fn, ms = 8000) {
   const end = Date.now() + ms;
@@ -50,14 +50,14 @@ export function unregisterHost() {
   if (ownsReg) execFileSync('reg', ['delete', REG, '/f'], { stdio: 'ignore' });
   ownsReg = false;
 }
-// As if Tidepull were not installed. Without an entry of its own, Chromium takes Chrome's, and
-// then an installed Tidepull would be started for real.
+// As if EyeDM were not installed. Without an entry of its own, Chromium takes Chrome's, and
+// then an installed EyeDM would be started for real.
 export const hideHost = () => registerHost(join(ROOT, 'no-such-host.json'));
 export async function useFakeHost() {
   const cmd = join(ROOT, 'fake-host.cmd');
-  writeFileSync(cmd, `@echo off\r\nset "TIDEPULL_FAKE_DIR=${ROOT}"\r\n"${process.execPath}" "${join(here, 'fake-host.js')}" %*\r\n`);
-  const json = join(ROOT, 'com.tidepull.host.json');
-  writeFileSync(json, JSON.stringify({ name: 'com.tidepull.host', description: 'test', path: cmd, type: 'stdio', allowed_origins: [`chrome-extension://${ID}/`] }));
+  writeFileSync(cmd, `@echo off\r\nset "EYEDM_FAKE_DIR=${ROOT}"\r\n"${process.execPath}" "${join(here, 'fake-host.js')}" %*\r\n`);
+  const json = join(ROOT, 'com.eyedm.host.json');
+  writeFileSync(json, JSON.stringify({ name: 'com.eyedm.host', description: 'test', path: cmd, type: 'stdio', allowed_origins: [`chrome-extension://${ID}/`] }));
   await registerHost(json);
 }
 export const setMode = (m) => writeFileSync(join(ROOT, 'mode.json'), JSON.stringify(m));

@@ -102,7 +102,7 @@ impl Dialog for Countdown {
         self.show(w);
         w.set(
             12,
-            "Tidepull has finished downloading, and you asked it to shut down the PC then. \
+            "EyeDM has finished downloading, and you asked it to shut down the PC then. \
              Save your work in other programs, or choose Cancel to keep the PC on.",
         );
         let i = icon(Art::Alert, scale(32, w.dpi()));

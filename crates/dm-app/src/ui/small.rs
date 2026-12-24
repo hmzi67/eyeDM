@@ -178,9 +178,9 @@ pub fn limiter(owner: Wnd, on: bool, kb: u64) -> Option<(bool, u64)> {
 
 struct About(RefCell<Option<Icon>>);
 fn about_template() -> Template {
-    Template::new("About Tidepull", 230, 110)
+    Template::new("About EyeDM", 230, 110)
         .icon(10, (12, 12, 32, 30))
-        .label(-1, "Tidepull", (56, 12, 160, 9))
+        .label(-1, "EyeDM", (56, 12, 160, 9))
         .label(11, "", (56, 24, 160, 9))
         .label(
             -1,

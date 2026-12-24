@@ -38,13 +38,13 @@ fn head(text: &str) -> Template {
         .line((7, 27, 256, 1))
 }
 fn general_template() -> Template {
-    head("How Tidepull runs")
-        .check(10, "&Start Tidepull when I sign in to Windows", (7, 36, 256, 10))
+    head("How EyeDM runs")
+        .check(10, "&Start EyeDM when I sign in to Windows", (7, 36, 256, 10))
         .check(11, "&Keep running next to the clock when I close the window", (7, 52, 256, 10))
         .check(12, "&Watch the clipboard for download addresses", (7, 68, 256, 10))
         .label(
             -1,
-            "When you copy an address of a file type listed on the Save To page, Tidepull offers to download it. It never starts by itself.",
+            "When you copy an address of a file type listed on the Save To page, EyeDM offers to download it. It never starts by itself.",
             (19, 80, 244, 28),
         )
 }
@@ -163,7 +163,7 @@ fn browsers_template() -> Template {
     head("Downloads from your browser")
         .label(
             -1,
-            "The Tidepull add-on hands downloads over from Chrome, Edge and Brave. Browsers do not let programs add it, so please do this once in each browser you use:",
+            "The EyeDM add-on hands downloads over from Chrome, Edge and Brave. Browsers do not let programs add it, so please do this once in each browser you use:",
             (7, 34, 256, 27),
         )
         .label(-1, "1.", (7, 66, 10, 9))
@@ -735,7 +735,7 @@ impl Dialog for Browsers {
         w.item(11).enable(there);
         w.item(12).enable(there);
         if !there {
-            let t = "This folder is missing or incomplete. Install Tidepull again to get it back.";
+            let t = "This folder is missing or incomplete. Install EyeDM again to get it back.";
             w.set(13, t);
         }
     }
@@ -924,7 +924,7 @@ pub fn run(owner: Wnd) {
     });
     super::tray::apply_options();
 }
-const RUN_NAME: &str = "Tidepull";
+const RUN_NAME: &str = "EyeDM";
 fn login_command() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     let dir = &app().data_dir;

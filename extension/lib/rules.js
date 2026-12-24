@@ -2,7 +2,7 @@
 
 import './sites.js';
 
-export const { isProtected, isYouTube, youTubeVideo } = globalThis.tidepullSites;
+export const { isProtected, isYouTube, youTubeVideo } = globalThis.eyedmSites;
 
 export const MAC = navigator.platform.startsWith('Mac');
 /** On a Mac, a click with Ctrl held is a right click and never gets here. */
@@ -411,7 +411,7 @@ export class StreamLog {
     const url = webUrl(raw);
     if (!url || !documentId || !(tabId >= 0) || !(statusCode >= 200 && statusCode < 300)) return false;
     const u = new URL(url);
-    if (!globalThis.tidepullSites.isPlaylist(u.pathname)) return false;
+    if (!globalThis.eyedmSites.isPlaylist(u.pathname)) return false;
     let doc = this.docs.find((d) => d.id === documentId);
     if (!doc) {
       // A new page in the tab: the one before it is gone.

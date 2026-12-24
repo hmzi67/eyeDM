@@ -1,5 +1,5 @@
 //! Runs the packed setup program with everything redirected into a scratch folder and
-//! HKCU\Software\TidepullTest. `TIDEPULL_SETUP_SCRATCH` chooses the folder; screenshots of the
+//! HKCU\Software\EyeDMTest. `EYEDM_SETUP_SCRATCH` chooses the folder; screenshots of the
 //! wizard are left in `shots` there.
 use dm_setup::places::{Browser, Places, TEST_KEY};
 use dm_setup::{args, desktop, install, reg, resource, shell, win, *};
@@ -11,12 +11,12 @@ use std::process::{Child, Command};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-const SETUP: &str = env!("CARGO_BIN_EXE_tidepull-setup");
+const SETUP: &str = env!("CARGO_BIN_EXE_eyedm-setup");
 const TOOLS: &str = env!("CARGO_BIN_EXE_setup-tools");
 
 fn scratch() -> PathBuf {
-    let d = std::env::var_os("TIDEPULL_SETUP_SCRATCH").map(PathBuf::from);
-    let d = d.unwrap_or_else(|| std::env::temp_dir().join("tidepull-setup-tests"));
+    let d = std::env::var_os("EYEDM_SETUP_SCRATCH").map(PathBuf::from);
+    let d = d.unwrap_or_else(|| std::env::temp_dir().join("eyedm-setup-tests"));
     fs::create_dir_all(&d).unwrap();
     // Short names would make the program see other paths than the tests.
     win::plain(&d.canonicalize().unwrap())
@@ -69,7 +69,7 @@ fn setups() -> &'static [PathBuf; 2] {
         let d = scratch().join(format!("packed-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         let ico = d.join("test.ico");
-        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/tidepull.ico");
+        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/eyedm.ico");
         fs::write(&ico, fs::read(real).unwrap_or_else(|_| icon())).unwrap();
         let ico = ico.to_str().unwrap();
         ["1.0.0", "2.0.0"].map(|v| {
@@ -80,7 +80,7 @@ fn setups() -> &'static [PathBuf; 2] {
                 let mut b = fs::read(TOOLS).unwrap();
                 fs::write(exe(n), &b).unwrap();
                 let to = exe(n);
-                tool(&["stamp", to.to_str().unwrap(), ico, v, "Tidepull", n]);
+                tool(&["stamp", to.to_str().unwrap(), ico, v, "EyeDM", n]);
                 b = fs::read(&to).unwrap();
                 b.extend(v.bytes()); // so that the versions differ
                 fs::write(&to, b).unwrap();
@@ -94,7 +94,7 @@ fn setups() -> &'static [PathBuf; 2] {
             let un = exe(UNINSTALL_EXE);
             fs::copy(SETUP, &un).unwrap();
             let un = un.to_str().unwrap();
-            tool(&["stamp", un, ico, v, "Tidepull Uninstall", UNINSTALL_EXE]);
+            tool(&["stamp", un, ico, v, "EyeDM Uninstall", UNINSTALL_EXE]);
             check(un, v);
             fs::write(
                 s.join("extension/manifest.json"),
@@ -312,14 +312,14 @@ fn fresh_install_and_full_uninstall_with_an_unusual_folder_name() {
         GUIDE,
         "extension/manifest.json",
         "extension/icons/a.png",
-        "com.tidepull.host.json",
+        "com.eyedm.host.json",
     ] {
         assert!(e.dir.join(f).is_file(), "{f}");
     }
     assert!(!e.dir.join(install::NEW).exists() && !e.dir.join(install::OLD).exists());
 
     let p = e.places();
-    let json = e.dir.join("com.tidepull.host.json");
+    let json = e.dir.join("com.eyedm.host.json");
     for (b, on) in [
         (Browser::Chrome, true),
         (Browser::Edge, true),
@@ -330,7 +330,7 @@ fn fresh_install_and_full_uninstall_with_an_unusual_folder_name() {
         assert_eq!(v, on.then(|| json.clone()), "{b:?}");
     }
     let host: serde_json::Value = serde_json::from_slice(&fs::read(&json).unwrap()).unwrap();
-    assert_eq!(host["name"], "com.tidepull.host");
+    assert_eq!(host["name"], "com.eyedm.host");
     assert_eq!(host["path"], e.dir.join(HOST_EXE).to_str().unwrap());
     let origin = format!("chrome-extension://{}/", id_of_the_add_on());
     assert_eq!(host["allowed_origins"], serde_json::json!([origin]));
@@ -341,9 +341,9 @@ fn fresh_install_and_full_uninstall_with_an_unusual_folder_name() {
     let un = |n| reg::get_text(&p.uninstall_key(), n).unwrap_or_default();
     assert_eq!(
         (un("DisplayName"), un("DisplayVersion")),
-        ("Tidepull".into(), "1.0.0".into())
+        ("EyeDM".into(), "1.0.0".into())
     );
-    assert_eq!(un("Publisher"), "Tidepull");
+    assert_eq!(un("Publisher"), "EyeDM");
     let quiet = format!("\"{}\" /S", e.dir.join(UNINSTALL_EXE).display());
     assert_eq!(un("QuietUninstallString"), quiet);
     assert!(reg::get(&p.uninstall_key(), "EstimatedSize").unwrap().data[1] > 0);
@@ -410,7 +410,7 @@ fn update_while_the_app_runs() {
     assert_eq!(e.setup_here(1), 0, "{}", e.log());
     let mut a = e.run_installed(APP_EXE, &["fake-app"]);
     assert_eq!(e.setup_here(2), 0, "{}", e.log());
-    assert!(a.ended() && e.log().contains("asked Tidepull"));
+    assert!(a.ended() && e.log().contains("asked EyeDM"));
 
     let mut a = e.run_installed(APP_EXE, &["fake-app", "stubborn"]);
     let before = e.state();
@@ -424,7 +424,7 @@ fn update_while_the_app_runs() {
 
     // A copy elsewhere is not this installation's business.
     drop(a);
-    let other = e.root.join("Tidepull.exe");
+    let other = e.root.join("EyeDM.exe");
     fs::copy(e.dir.join(APP_EXE), &other).unwrap();
     let mut o = Running(Command::new(&other).arg("fake-app").spawn().unwrap());
     std::thread::sleep(Duration::from_millis(700));
@@ -532,7 +532,7 @@ fn uninstall_keeps_what_is_not_ours() {
     reg::set(
         &p.run_key(),
         PRODUCT,
-        &reg::Value::text("\"C:\\Other\\Tidepull.exe\""),
+        &reg::Value::text("\"C:\\Other\\EyeDM.exe\""),
     )
     .unwrap();
     shell::write_shortcut(&links(&p)[0], Path::new(TOOLS), "other").unwrap();
@@ -599,7 +599,7 @@ fn links_and_a_changed_list_lead_nowhere() {
 #[test]
 fn bad_folders_and_arguments_are_refused() {
     let e = Env::new("refused");
-    let windows = win::windows_dir().join("Tidepull");
+    let windows = win::windows_dir().join("EyeDM");
     let full = e.root.join("full");
     fs::create_dir_all(&full).unwrap();
     fs::write(full.join("a.txt"), "a").unwrap();
@@ -667,7 +667,7 @@ fn wizard(dpi: u32) {
     // DLLs lying next to the setup program, as in a Downloads folder, are not used.
     let downloads = e.root.join("Downloads");
     fs::create_dir_all(&downloads).unwrap();
-    let exe = downloads.join("Tidepull-Setup.exe");
+    let exe = downloads.join("EyeDM-Setup.exe");
     fs::copy(&setups()[0], &exe).unwrap();
     for d in [
         "uxtheme",
@@ -699,20 +699,20 @@ fn wizard(dpi: u32) {
         let _ = fs::copy(win::system_dir().join(&n), downloads.join(&n));
     }
     let p = start(&exe);
-    let w = window("Tidepull Setup");
-    heading(&w, "Install Tidepull 1.0.0");
+    let w = window("EyeDM Setup");
+    heading(&w, "Install EyeDM 1.0.0");
     let inside = win::plain(&downloads).to_string_lossy().to_lowercase();
     for m in p
         .modules()
         .iter()
-        .filter(|m| !m.ends_with("tidepull-setup.exe"))
+        .filter(|m| !m.ends_with("eyedm-setup.exe"))
     {
         assert!(!m.starts_with(&inside), "{m} was loaded");
     }
     shot(&w, "setup-1-start");
     // A dangerous folder brings a question box and stays on the page.
     let folder = w.text(100);
-    w.set_text(100, "C:\\Windows\\Tidepull");
+    w.set_text(100, "C:\\Windows\\EyeDM");
     w.press(1);
     std::thread::sleep(Duration::from_millis(300));
     let b = w.popup(Duration::from_secs(10)).expect("a message box");
@@ -734,7 +734,7 @@ fn wizard(dpi: u32) {
     // By keyboard: around the page with Tab, a box with Space, out with Esc.
     let (tab, space, esc) = (9, 32, 27);
     let p = start(&setups()[1]);
-    let w = window("Tidepull Setup");
+    let w = window("EyeDM Setup");
     assert_eq!([w.key(tab), w.key(tab), w.key(tab)], [2, 100, 103]);
     w.key(space);
     w.key(esc);
@@ -752,8 +752,8 @@ fn wizard(dpi: u32) {
         .unwrap();
     std::thread::sleep(Duration::from_millis(700));
     let p = start(&setups()[1]);
-    let w = window("Tidepull Setup");
-    heading(&w, "Update Tidepull from 1.0.0 to 2.0.0");
+    let w = window("EyeDM Setup");
+    heading(&w, "Update EyeDM from 1.0.0 to 2.0.0");
     shot(&w, "update-1-start");
     w.press(1);
     std::thread::sleep(Duration::from_millis(300));
@@ -793,7 +793,7 @@ fn wizard(dpi: u32) {
         .unwrap();
     let first = start(&e.dir.join(UNINSTALL_EXE));
     assert_eq!(first.wait(Duration::from_secs(60)), Some(0));
-    let w = window("Uninstall Tidepull");
+    let w = window("Uninstall EyeDM");
     shot(&w, "remove-1-start");
     w.press(1);
     heading(&w, "could not be removed");
@@ -831,14 +831,14 @@ fn stamping_leaves_the_program_whole() {
 }
 
 /// With the real program instead of the stand-in:
-/// `TIDEPULL_REAL_SETUP=…\Tidepull-Setup.exe cargo test -p dm-setup -- --ignored`
+/// `EYEDM_REAL_SETUP=…\EyeDM-Setup.exe cargo test -p dm-setup -- --ignored`
 #[test]
 #[ignore = "needs a finished setup program"]
 fn the_real_app_is_asked_and_may_refuse() {
     // Before COM makes a window, or the thread cannot change its desktop.
     let desk = desktop::Desktop::new("real").unwrap();
     let e = Env::new("real");
-    let setup = PathBuf::from(std::env::var_os("TIDEPULL_REAL_SETUP").unwrap());
+    let setup = PathBuf::from(std::env::var_os("EYEDM_REAL_SETUP").unwrap());
     let silent = |more: &str| {
         let _ = fs::remove_file(e.root.join("log.txt"));
         let p = desk.run(&setup, &e.args(&["/S", more])).unwrap();
@@ -870,7 +870,7 @@ fn the_real_app_is_asked_and_may_refuse() {
         e.log()
     );
     assert_eq!(a.wait(Duration::ZERO), None, "it was closed without asking");
-    let q = desktop::window("#32770", "Exit Tidepull", Duration::from_secs(5));
+    let q = desktop::window("#32770", "Exit EyeDM", Duration::from_secs(5));
     q.expect("the app's question").press(6); // Yes
     assert_eq!(a.wait(Duration::from_secs(60)), Some(0));
     assert_eq!(silent("/WAIT=4"), Some(0), "{}", e.log());
@@ -1101,7 +1101,7 @@ fn an_app_started_during_the_update() {
     assert_eq!(r, 0, "{}", e.log());
     assert_eq!(e.setup(1, &["/WAIT=9"]), 0, "{}", e.log());
     assert!(a.ended(), "it went unseen: {}", e.log());
-    // One that runs from the folder for replaced files is still Tidepull.
+    // One that runs from the folder for replaced files is still EyeDM.
     let old = e.dir.join(install::OLD);
     fs::create_dir(&old).unwrap();
     fs::copy(e.dir.join(APP_EXE), old.join("7.exe")).unwrap();
@@ -1132,7 +1132,7 @@ fn hosts_of_several_versions_still_run() {
     assert_eq!(e.setup_here(2), 0, "{}", e.log());
     let left = || {
         let d = fs::read_dir(&e.dir).unwrap().flatten();
-        let d = d.filter(|f| f.file_name().to_string_lossy().starts_with(".tidepull"));
+        let d = d.filter(|f| f.file_name().to_string_lossy().starts_with(".eyedm"));
         d.count()
     };
     assert_eq!(left(), 1);
@@ -1194,24 +1194,24 @@ fn old_copies_are_swept_and_nothing_else() {
     let un = Some(UNINSTALL_EXE);
     let gone = |tag: &str| {
         [
-            put(&format!("tidepull-uninstall-12-{tag}.exe"), un, true),
-            put(&format!("tidepull-old-{tag}.exe"), Some(HOST_EXE), true),
+            put(&format!("eyedm-uninstall-12-{tag}.exe"), un, true),
+            put(&format!("eyedm-old-{tag}.exe"), Some(HOST_EXE), true),
         ]
     };
     let one = gone("18a2");
     let kept = [
-        put("tidepull-uninstall-13-18a2.exe", None, true),
-        put("tidepull-uninstall-14-18a2.exe", un, false),
-        put("tidepull-uninstall-x-18a2.exe", un, true),
-        put("tidepull-uninstall-15-18a2.exe.bak", un, true),
-        put("tidepull-uninstall--18a2.exe", un, true),
-        put("tidepull-old-18g2.exe", un, true),
-        put("tidepull-old-.exe", un, true),
-        put("my-tidepull-old-18a2.exe", un, true),
-        put("Tidepull-Setup.exe", un, true),
+        put("eyedm-uninstall-13-18a2.exe", None, true),
+        put("eyedm-uninstall-14-18a2.exe", un, false),
+        put("eyedm-uninstall-x-18a2.exe", un, true),
+        put("eyedm-uninstall-15-18a2.exe.bak", un, true),
+        put("eyedm-uninstall--18a2.exe", un, true),
+        put("eyedm-old-18g2.exe", un, true),
+        put("eyedm-old-.exe", un, true),
+        put("my-eyedm-old-18a2.exe", un, true),
+        put("EyeDM-Setup.exe", un, true),
     ];
-    fs::create_dir(temp.join("tidepull-old-18a3.exe")).unwrap();
-    let busy = put("tidepull-old-18a4.exe", Some(HOST_EXE), true);
+    fs::create_dir(temp.join("eyedm-old-18a3.exe")).unwrap();
+    let busy = put("eyedm-old-18a4.exe", Some(HOST_EXE), true);
     let mut b = Running(Command::new(&busy).arg("sleep").spawn().unwrap());
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(e.setup_here(2), 0, "{}", e.log());
@@ -1220,7 +1220,7 @@ fn old_copies_are_swept_and_nothing_else() {
     assert_eq!(e.uninstall(&[]), 0, "{}", e.log());
     assert!(two.iter().all(|f| !f.exists()), "{}", e.log());
     assert!(kept.iter().all(|f| f.exists()), "{}", e.log());
-    assert!(temp.join("tidepull-old-18a3.exe").exists() && busy.exists() && !b.ended());
+    assert!(temp.join("eyedm-old-18a3.exe").exists() && busy.exists() && !b.ended());
 }
 #[test]
 fn a_shortcut_of_another_program_stays() {
@@ -1233,7 +1233,7 @@ fn a_shortcut_of_another_program_stays() {
     shell::write_shortcut(&desk, Path::new(TOOLS), "other").unwrap();
     fs::create_dir(&menu).unwrap(); // whatever it is, it is not ours
     let before = fs::read(&desk).unwrap();
-    let other = |l: &Path| l.with_file_name("Tidepull Download Manager.lnk");
+    let other = |l: &Path| l.with_file_name("EyeDM Download Manager.lnk");
     let ours = |l: &Path| shell::shortcut_target(l) == Some(e.dir.join(APP_EXE));
     for v in [1, 2] {
         assert_eq!(e.setup_here(v), 0, "{}", e.log());

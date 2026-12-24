@@ -168,7 +168,7 @@ impl Video {
         let l = self.r.listing();
         assert!(!l.iter().any(|n| n.ends_with(".part")), "{l:?}");
     }
-    /// Another Tidepull that goes on with the first download until it is killed.
+    /// Another EyeDM that goes on with the first download until it is killed.
     fn child(&self) -> std::process::Child {
         std::process::Command::new(std::env::current_exe().unwrap())
             .args(["child_process", "--exact"])
@@ -852,7 +852,7 @@ fn stopped_while_joining() {
     let left = v.work(id).join("joined.tmp");
     assert!(!left.exists());
     v.r.close();
-    // As a crash leaves it: gone with the next start of Tidepull, not only of the download.
+    // As a crash leaves it: gone with the next start of EyeDM, not only of the download.
     fs::write(&left, "half").unwrap();
     v.r.open();
     assert!(!left.exists());
@@ -1110,7 +1110,7 @@ fn damaged_state_of_a_video() {
 
 // ---- crash ----
 
-const VAR: &str = "TIDEPULL_VIDEO_CHILD";
+const VAR: &str = "EYEDM_VIDEO_CHILD";
 
 /// Not a test of its own: the program that gets killed.
 #[test]
@@ -1132,7 +1132,7 @@ fn child_process() {
     std::thread::sleep(Duration::from_secs(600));
 }
 
-/// Tidepull is killed again and again, at any point up to the finished file.
+/// EyeDM is killed again and again, at any point up to the finished file.
 #[test]
 fn crash_ends_everything() {
     if std::env::var(VAR).is_ok() {

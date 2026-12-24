@@ -74,7 +74,7 @@ fn every_request_carries_them() {
     assert_eq!(e, EngineError::Http { status: 403 });
     let last = r.server.log().pop().unwrap();
     assert!(last.cookie.is_none());
-    assert!(last.user_agent.unwrap().starts_with("Tidepull/"));
+    assert!(last.user_agent.unwrap().starts_with("EyeDM/"));
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn gone_when_complete() {
         assert!(s.contains("\"cookies\":null"), "{s}");
         assert!(s.contains("\"user_agent\":null"), "{s}");
     }
-    // Doing it again asks as Tidepull itself.
+    // Doing it again asks as EyeDM itself.
     r.open();
     r.server.clear_log();
     let from = r.mark();

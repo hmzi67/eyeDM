@@ -275,7 +275,7 @@ pub fn open_files(mut files: Vec<File>, how: Show) {
         }
         let t = format!(
             "These {} addresses are YouTube videos, and each needs its own choice of quality. \
-             Add them with Add URL, or with the Tidepull button on the video's page.",
+             Add them with Add URL, or with the EyeDM button on the video's page.",
             videos.len()
         );
         return super::small::notice_as("Videos are added one at a time", &t, how);

@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleIdentifier</key><string>com.tidepull.app</string>
+	<key>CFBundleIdentifier</key><string>com.eyedm.app</string>
 	<key>CFBundleName</key><string>EyeDM</string>
 	<key>CFBundleExecutable</key><string>EyeDM</string>
 	<key>CFBundleIconFile</key><string>EyeDM</string>

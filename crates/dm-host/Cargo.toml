@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "tidepull-host"
+name = "eyedm-host"
 path = "src/main.rs"
 
 [dependencies]

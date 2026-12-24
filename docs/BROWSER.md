@@ -1,20 +1,20 @@
 # Browser integration
 
-Browser add-on (Manifest V3; Chrome, Edge, Brave) <-> `tidepull-host.exe` (native messaging)
-<-> running `tidepull.exe`, which shows its "New download" window in front.
+Browser add-on (Manifest V3; Chrome, Edge, Brave) <-> `eyedm-host.exe` (native messaging)
+<-> running `eyedm.exe`, which shows its "New download" window in front.
 
-- Host name `com.tidepull.host`. Add-on ID `clpjlmjhljigfionkipgjlipjngpiggg` (fixed by `key` in
+- Host name `com.eyedm.host`. Add-on ID `clpjlmjhljigfionkipgjlipjngpiggg` (fixed by `key` in
   `extension/manifest.json`). `allowed_origins` lists only that ID.
-- Installed layout: `%LOCALAPPDATA%\Programs\Tidepull\` with `Tidepull.exe`,
-  `tidepull-host.exe`, `com.tidepull.host.json`, `extension\`, `Uninstall.exe`. The host
-  starts `Tidepull.exe` from its own folder and never from anywhere else.
+- Installed layout: `%LOCALAPPDATA%\Programs\EyeDM\` with `EyeDM.exe`,
+  `eyedm-host.exe`, `com.eyedm.host.json`, `extension\`, `Uninstall.exe`. The host
+  starts `EyeDM.exe` from its own folder and never from anywhere else.
 - Registration, HKCU, default value = path of the host's JSON file:
-  `Software\Google\Chrome\NativeMessagingHosts\com.tidepull.host`,
+  `Software\Google\Chrome\NativeMessagingHosts\com.eyedm.host`,
   `Software\Microsoft\Edge\NativeMessagingHosts\...`,
   `Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\...` and `Software\Chromium\...`.
 
 - On a Mac, `mac/install.sh` writes the same JSON file into `NativeMessagingHosts` of each browser's
-  folder in `~/Library/Application Support`. The host is `EyeDM.app/Contents/MacOS/tidepull-host` and
+  folder in `~/Library/Application Support`. The host is `EyeDM.app/Contents/MacOS/eyedm-host` and
   starts that app only.
 
 ## Messages (JSON, UTF-8, at most 1 MB)
@@ -74,5 +74,5 @@ line, to a log or to a file in the clear.
   address is there already. Undecided windows are not saved.
 - Referers follow the browsers' default: the full address for the same site, only the site for
   others, nothing from https to http.
-- `tidepull-host.dev.json` beside the host, for tests only: `data_dir`, and `quiet` for
+- `eyedm-host.dev.json` beside the host, for tests only: `data_dir`, and `quiet` for
   `--no-shell --no-clipboard`.

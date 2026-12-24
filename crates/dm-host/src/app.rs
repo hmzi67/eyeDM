@@ -20,7 +20,7 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(4);
 /// we have given up, and the browser would download the file as well.
 const LEAST: Duration = Duration::from_millis(500);
 
-/// Test aid, never installed: `tidepull-host.dev.json` beside this file.
+/// Test aid, never installed: `eyedm-host.dev.json` beside this file.
 #[derive(Clone, Deserialize, Default)]
 struct Dev {
     data_dir: Option<PathBuf>,
@@ -37,7 +37,7 @@ struct Place {
 impl Place {
     fn find() -> Option<Place> {
         let me = std::env::current_exe().ok()?;
-        let dev = std::fs::read(me.with_file_name("tidepull-host.dev.json"))
+        let dev = std::fs::read(me.with_file_name("eyedm-host.dev.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();

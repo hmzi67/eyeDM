@@ -1,5 +1,5 @@
 //! The program leads a process group of its own. macOS has nothing that ends a group together
-//! with Tidepull, so a small shell beside it waits for that and does it.
+//! with EyeDM, so a small shell beside it waits for that and does it.
 use super::POLL;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -60,7 +60,7 @@ pub fn spawn(
         leader.stdout.take(),
         leader.stderr.take(),
     );
-    // `read` ends when Tidepull does, however that happens. Until nobody is left, as one that is
+    // `read` ends when EyeDM does, however that happens. Until nobody is left, as one that is
     // just being started may miss the first.
     let guard = Command::new("/bin/sh")
         .args([
@@ -313,7 +313,7 @@ mod tests {
         assert!(t.kill());
     }
 
-    /// What the system does with our pipes when Tidepull is killed.
+    /// What the system does with our pipes when EyeDM is killed.
     #[test]
     fn the_guard_ends_the_tree() {
         let (mut t, _out, _err) = sh("sleep 60 & wait");

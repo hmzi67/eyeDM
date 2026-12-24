@@ -1,6 +1,6 @@
 # dm-testserver
 
-A small HTTP server for trying out Tidepull by hand and in the engine's tests. It listens
+A small HTTP server for trying out EyeDM by hand and in the engine's tests. It listens
 on 127.0.0.1 only and serves generated data, never files from the disk.
 
     cargo run -p dm-testserver

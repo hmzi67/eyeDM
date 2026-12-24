@@ -1,6 +1,6 @@
 //! Videos with the real yt-dlp and ffmpeg. Not part of the usual run:
 //! `cargo test -p dm-engine --test video_real -- --ignored --test-threads=1`
-//! needs tools\yt-dlp.exe in the project folder (or TIDEPULL_YTDLP) and ffmpeg/ffprobe on PATH.
+//! needs tools\yt-dlp.exe in the project folder (or EYEDM_YTDLP) and ffmpeg/ffprobe on PATH.
 //! All but the last test stay on this computer.
 mod common;
 use common::*;
@@ -31,7 +31,7 @@ impl Real {
         r.close();
         let tools = r.dir.path().join("tools");
         fs::create_dir(&tools).unwrap();
-        let from = std::env::var_os("TIDEPULL_YTDLP").map_or(
+        let from = std::env::var_os("EYEDM_YTDLP").map_or(
             PathBuf::from(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 r"\..\..\tools\yt-dlp.exe"
@@ -319,7 +319,7 @@ fn hostile_addresses_and_real_errors() {
     assert_eq!(v.r.listing(), ["film.mp4"], "a film with a hole");
 }
 
-const VAR: &str = "TIDEPULL_REAL_CHILD";
+const VAR: &str = "EYEDM_REAL_CHILD";
 
 /// Not a test of its own: the program that gets killed.
 #[test]

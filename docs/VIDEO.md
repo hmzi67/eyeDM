@@ -30,11 +30,11 @@ category, Start / Later / Cancel. "Looking for qualities..." with Cancel meanwhi
 Undecided windows at exit: lost is acceptable, nothing was cancelled in the browser.
 
 ## Engine
-- Programs: `yt-dlp.exe` from `tools\` beside Tidepull.exe only. `ffmpeg.exe`: `tools\`, then
+- Programs: `yt-dlp.exe` from `tools\` beside EyeDM.exe only. `ffmpeg.exe`: `tools\`, then
   absolute PATH folders, links resolved. Node for YouTube's scripts: `%ProgramFiles%\nodejs\node.exe`
   if present. Never the current folder. A path for each can be given for tests.
 - A job object with kill-on-close holds the tree, the process put in it before it runs. Stop, delete,
-  exit and a crash of Tidepull end all of it, and the next start waits until it is gone. No windows.
+  exit and a crash of EyeDM end all of it, and the next start waits until it is gone. No windows.
 - Formats that are plain files (http/https, no cookies, no fragments, no DRM, only everyday headers) are
   fetched by the engine itself, picture and sound at once, each over several connections and with the
   usual splitting, so yt-dlp starts only once, for the question. Each file is a download of its own in

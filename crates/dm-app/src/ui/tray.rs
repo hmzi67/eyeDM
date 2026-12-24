@@ -56,9 +56,9 @@ fn set_icon(add: bool) {
     let a = app();
     let (n, rate) = a.total_rate();
     let tip = if n == 0 {
-        "Tidepull".to_owned()
+        "EyeDM".to_owned()
     } else {
-        format!("Tidepull - {n} active, {}", format::rate(rate))
+        format!("EyeDM - {n} active, {}", format::rate(rate))
     };
     shell::tray_set(a.hidden, WM_TRAY, main_window::small_icon(), &tip, add);
     SHOWN.set(true);
@@ -87,7 +87,7 @@ pub fn quit() {
     });
     if active > 0 {
         let q = model::exit_question(active, &lost);
-        if !message_box(a.main.get(), "Exit Tidepull", &q, BoxKind::YesNoWarn) {
+        if !message_box(a.main.get(), "Exit EyeDM", &q, BoxKind::YesNoWarn) {
             return;
         }
     }
@@ -129,11 +129,11 @@ fn stopped(lost: usize) {
             "{lost} from your browser could not be saved to the list. \
              Download them again from the browser."
         );
-        message_box(Wnd::NULL, "Tidepull", &t, BoxKind::Error);
+        message_box(Wnd::NULL, "EyeDM", &t, BoxKind::Error);
     }
     if off && !shell::shut_down() {
         let t = "Windows did not shut down the PC.";
-        message_box(Wnd::NULL, "Tidepull", t, BoxKind::Error);
+        message_box(Wnd::NULL, "EyeDM", t, BoxKind::Error);
     }
     unsafe { PostQuitMessage(0) };
 }
@@ -216,7 +216,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 fn menu(at: (i32, i32)) {
     use main_window::M::*;
     let items = vec![
-        Cmd(cmd::SHOW, "&Open Tidepull".into()),
+        Cmd(cmd::SHOW, "&Open EyeDM".into()),
         Sep,
         Cmd(cmd::ADD, "&Add new download...".into()),
         Cmd(cmd::BATCH, "Add &batch from clipboard...".into()),

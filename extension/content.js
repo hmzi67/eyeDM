@@ -3,7 +3,7 @@
 (() => {
   'use strict';
 
-  const sites = globalThis.tidepullSites;
+  const sites = globalThis.eyedmSites;
   const { under } = sites;
 
   let settings = null;

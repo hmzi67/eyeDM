@@ -1,4 +1,4 @@
-// Writes the licence texts of every crate that Tidepull is built from: THIRD-PARTY-LICENSES.txt for
+// Writes the licence texts of every crate that EyeDM is built from: THIRD-PARTY-LICENSES.txt for
 // Windows and mac/THIRD-PARTY-LICENSES.txt for macOS.
 // Run it after changing Cargo.lock: node scripts/third-party-licences.mjs
 import { execFileSync } from 'node:child_process';
@@ -25,7 +25,7 @@ function write(target, crates, about, path) {
     }
   }
   const bar = '='.repeat(80);
-  let out = `Tidepull is built from the Rust standard library (MIT or Apache-2.0, https://github.com/rust-lang/rust)\nand the libraries below.${about}\n\n${list.join('\n')}\n`;
+  let out = `EyeDM is built from the Rust standard library (MIT or Apache-2.0, https://github.com/rust-lang/rust)\nand the libraries below.${about}\n\n${list.join('\n')}\n`;
   for (const [t, names] of texts) out += `\n${bar}\n${names.join(', ')}\n${bar}\n\n${t}\n`;
   writeFileSync(path, out);
   console.log(`${path}: ${list.length} crates, ${texts.size} texts`);

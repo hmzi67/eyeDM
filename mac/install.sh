@@ -5,11 +5,13 @@
 #   mac/install.sh --uninstall  remove the app; your downloads and the list stay
 set -euo pipefail
 app="$HOME/Applications/EyeDM.app"
-# What it was called before. Its folder below, and its number for macOS, still are.
+# What it was called before.
 old="$HOME/Applications/Tidepull.app"
+oldhost=com.tidepull.host
 support="$HOME/Library/Application Support"
-addon="$support/Tidepull/extension"
-host=com.tidepull.host
+data="$support/EyeDM"
+addon="$data/extension"
+host=com.eyedm.host
 id=clpjlmjhljigfionkipgjlipjngpiggg
 
 if pgrep -qf "^$app/Contents/MacOS/EyeDM|^$old/Contents/MacOS/Tidepull"; then
@@ -26,18 +28,24 @@ each_browser() {
 }
 
 if [ "${1:-}" = --uninstall ]; then
-    forget() { rm -f "$1"; }
+    forget() { rm -f "$1" "$(dirname "$1")/$oldhost.json"; }
     each_browser forget
-    rm -rf "$app" "$old" "$addon"
+    rm -rf "$app" "$old" "$addon" "$support/Tidepull/extension"
     echo "Removed. Also remove the add-on in your browser."
-    echo "The list and unfinished downloads are still in $support/Tidepull"
+    echo "The list and unfinished downloads are still in $data"
     exit 0
 fi
 
 new="${DIST:-$(cd "$(dirname "$0")/.." && pwd)/dist}/EyeDM.app"
 [ -d "$new" ] || { echo "$new is missing: run mac/build.sh first" >&2; exit 1; }
 
-mkdir -p "$HOME/Applications" "$support/Tidepull"
+mkdir -p "$HOME/Applications"
+# Before anything makes the new folder: the list, unfinished downloads and tools are in it.
+if [ -d "$support/Tidepull" ] && [ ! -e "$data" ]; then
+    mv "$support/Tidepull" "$data"
+    moved=1
+fi
+mkdir -p "$data"
 rm -rf "$app.new"
 cp -R "$new" "$app.new"
 rm -rf "$app"
@@ -52,12 +60,13 @@ register() {
 {
   "name": "$host",
   "description": "Hands downloads to EyeDM",
-  "path": "$app/Contents/MacOS/tidepull-host",
+  "path": "$app/Contents/MacOS/eyedm-host",
   "type": "stdio",
   "allowed_origins": ["chrome-extension://$id/"]
 }
 J
     plutil -convert json -o /dev/null "$1"
+    rm -f "$(dirname "$1")/$oldhost.json"
     echo "Registered: $2"
 }
 each_browser register
@@ -66,3 +75,6 @@ rm -rf "$old"
 echo "Installed: $app"
 echo "The add-on: in the browser's extensions page, turn on Developer mode, choose Load unpacked, and pick"
 echo "  $addon"
+if [ -n "${moved:-}" ]; then
+    echo "The app was called Tidepull before: remove the add-on you have and load it again from there."
+fi

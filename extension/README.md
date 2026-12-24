@@ -6,7 +6,7 @@ format is in `docs/BROWSER.md`.
 
 ## Try it
 
-1. Install the EyeDM app, which registers `tidepull-host.exe` with the browser.
+1. Install the EyeDM app, which registers `eyedm-host.exe` with the browser.
 2. Open the browser's extensions page, switch on Developer mode, choose "Load unpacked" and pick
    this folder. The ID must be `clpjlmjhljigfionkipgjlipjngpiggg`; the app accepts no other.
 3. Reload pages that were open before. Until then they have no video button, keys or link list.

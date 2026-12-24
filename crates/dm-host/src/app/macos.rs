@@ -4,7 +4,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 
-/// The bundle, from `EyeDM.app/Contents/MacOS/tidepull-host`.
+/// The bundle, from `EyeDM.app/Contents/MacOS/eyedm-host`.
 pub fn program(me: &Path) -> Option<PathBuf> {
     let bundle = me.ancestors().nth(3)?;
     (bundle.extension()? == "app").then(|| bundle.to_path_buf())
@@ -103,10 +103,10 @@ mod tests {
     fn where_the_program_is() {
         let p = |s: &str| program(Path::new(s));
         assert_eq!(
-            p("/A b/EyeDM.app/Contents/MacOS/tidepull-host"),
+            p("/A b/EyeDM.app/Contents/MacOS/eyedm-host"),
             Some("/A b/EyeDM.app".into())
         );
-        assert_eq!(p("/x/target/debug/tidepull-host"), None);
+        assert_eq!(p("/x/target/debug/eyedm-host"), None);
     }
     #[test]
     fn answers() {

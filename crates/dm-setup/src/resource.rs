@@ -144,12 +144,12 @@ pub fn version_info(version: &str, about: &str, file: &str) -> Vec<u8> {
         node(k, b.len() / 2, 1, &b, &[])
     };
     let strings = [
-        text("CompanyName", "Tidepull"),
+        text("CompanyName", "EyeDM"),
         text("FileDescription", about),
         text("FileVersion", version),
         text("InternalName", file),
         text("OriginalFilename", file),
-        text("ProductName", "Tidepull"),
+        text("ProductName", "EyeDM"),
         text("ProductVersion", version),
     ];
     let table = node("040904B0", 0, 1, &[], &strings);

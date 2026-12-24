@@ -835,7 +835,7 @@ fn by_path(s: &Shared, target: &str) -> Option<Built> {
 pub fn index(port: u64) -> String {
     let b = format!("http://127.0.0.1:{port}");
     format!(
-        "Tidepull test server. SIZE is a number with optional k, m or g.\n\
+        "EyeDM test server. SIZE is a number with optional k, m or g.\n\
          \n\
          {b}/file/SIZE/name.bin        normal file with ranges\n\
          {b}/slow/SIZE/name.bin        200 KB/s for each connection\n\

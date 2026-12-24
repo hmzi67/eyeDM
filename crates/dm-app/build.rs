@@ -4,7 +4,7 @@ use embed_manifest::{embed_manifest, new_manifest};
 fn main() {
     // new_manifest() already asks for comctl32 v6 and runs as the invoking user.
     embed_manifest(
-        new_manifest("Tidepull.DownloadManager")
+        new_manifest("EyeDM.DownloadManager")
             .dpi_awareness(DpiAwareness::PerMonitorV2)
             .long_path_aware(Setting::Enabled),
     )

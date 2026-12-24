@@ -10,7 +10,7 @@ pub const MAGIC: usize = 0x5449_4242;
 pub const MAX_MESSAGE: usize = 1 << 20;
 pub const MAX_ITEMS: usize = 500;
 /// Class of the program's hidden window. Its title is the `instance_name`.
-pub const HIDDEN_CLASS: &str = "TidepullMessages";
+pub const HIDDEN_CLASS: &str = "EyeDMMessages";
 
 /// The program's answers to WM_COPYDATA. Anything else means that it did not look at it.
 pub const TAKEN: isize = 1;
@@ -30,12 +30,12 @@ pub const MAX_TITLE: usize = 300;
 #[cfg(target_os = "macos")]
 pub fn default_data_dir() -> PathBuf {
     let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
-    home.join("Library/Application Support/Tidepull")
+    home.join("Library/Application Support/EyeDM")
 }
 #[cfg(not(target_os = "macos"))]
 pub fn default_data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    base.unwrap_or_else(std::env::temp_dir).join("Tidepull")
+    base.unwrap_or_else(std::env::temp_dir).join("EyeDM")
 }
 
 /// Where the program listens on a Mac. A message is its length in four bytes (little-endian) and
@@ -54,7 +54,7 @@ pub fn instance_name(data_dir: &Path) -> String {
     let h = s.bytes().fold(0xcbf29ce484222325u64, |h, b| {
         (h ^ b as u64).wrapping_mul(0x100000001b3)
     });
-    format!("Tidepull-{h:016x}")
+    format!("EyeDM-{h:016x}")
 }
 
 /// Can this be sent as the value of a header without adding another one?

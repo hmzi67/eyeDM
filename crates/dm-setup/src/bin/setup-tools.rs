@@ -12,7 +12,7 @@ check <exe> <version> [imports]
     manifest, icon and version are there; with `imports`, no DLL can be planted next to it
 pack <setup stub> <folder> <version> <out.exe>
     put all files of a folder into a copy of the setup program
-try <tidepull.exe> <scratch folder>
+try <eyedm.exe> <scratch folder>
     start the app on a hidden desktop with an empty data folder and close it again
 sums <out.txt> <file>...
     write SHA-256 sums";

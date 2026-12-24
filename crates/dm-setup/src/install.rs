@@ -12,8 +12,8 @@ use std::time::Duration;
 
 pub const MANIFEST: &str = "install-manifest.json";
 /// Working folders inside the install folder.
-pub const NEW: &str = ".tidepull-new";
-pub const OLD: &str = ".tidepull-old";
+pub const NEW: &str = ".eyedm-new";
+pub const OLD: &str = ".eyedm-old";
 const RETRY: Duration = Duration::from_secs(3);
 
 /// What setup put where. Uninstalling removes nothing that is not listed here.
@@ -203,7 +203,7 @@ pub fn check_target(raw: &str, p: &Places) -> Res<PathBuf> {
     let dir = check_dir(raw, p).map_err(bad)?;
     if let Some(i) = installed(p).filter(|i| !win::same_place(&i.dir, &dir)) {
         return Err(bad(format!(
-            "Tidepull is already installed in\n{}\n\nUpdate it there, or uninstall it first.",
+            "EyeDM is already installed in\n{}\n\nUpdate it there, or uninstall it first.",
             i.dir.display()
         )));
     }
@@ -369,7 +369,7 @@ fn registry(key: &str, e: std::io::Error) -> Fail {
     Fail::new(code::FAILED, t)
 }
 
-/// Installs into `c.dir`, which `check_target` has accepted. `close` asks a running Tidepull to
+/// Installs into `c.dir`, which `check_target` has accepted. `close` asks a running EyeDM to
 /// close and fails if it does not; the caller has done that once already, before the slow part.
 pub fn install(
     p: &Places,
@@ -434,7 +434,7 @@ pub fn install(
             f.text += if all {
                 "\n\nEverything was put back as it was."
             } else {
-                "\n\nNot everything could be put back. Run Setup again to repair Tidepull."
+                "\n\nNot everything could be put back. Run Setup again to repair EyeDM."
             };
             log.line(if all { "undone" } else { "undone in part" });
             Err(f)
@@ -548,7 +548,7 @@ fn steps(
         ("DisplayName", Value::text(PRODUCT)),
         ("DisplayVersion", Value::text(&pay.version)),
         ("DisplayIcon", text(&dir.join(APP_EXE))),
-        ("Publisher", Value::text("Tidepull")),
+        ("Publisher", Value::text("EyeDM")),
         ("InstallDate", Value::text(&win::today())),
         ("EstimatedSize", Value::number(total.div_ceil(1024) as u32)),
         (
@@ -665,7 +665,7 @@ fn steps(
     progress(100);
     Ok(())
 }
-/// The user, or a browser, can start Tidepull at any moment. So it is asked to close again right
+/// The user, or a browser, can start EyeDM at any moment. So it is asked to close again right
 /// before its file is replaced, and again right after. If it does not, everything is put back.
 fn put_app(
     p: &Places,
@@ -723,7 +723,7 @@ fn no_links(dir: &Path, rel: &str) -> bool {
 pub fn host_json(dir: &Path) -> String {
     let v = serde_json::json!({
         "name": HOST_NAME,
-        "description": "Hands downloads from the browser to Tidepull",
+        "description": "Hands downloads from the browser to EyeDM",
         "path": dir.join(HOST_EXE).to_string_lossy(),
         "type": "stdio",
         "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")],

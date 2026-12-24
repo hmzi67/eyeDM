@@ -47,7 +47,7 @@ pub fn state() -> String {
     if updating() {
         "Updating the video tool...".into()
     } else if !installed() {
-        "The video tool is missing. Install Tidepull again to get it back.".into()
+        "The video tool is missing. Install EyeDM again to get it back.".into()
     } else if let Some(v) = known.or_else(|| shell::file_version(&file()).map(dated)) {
         format!("Video tool: yt-dlp, version {v}")
     } else {
@@ -101,7 +101,7 @@ mod tests {
     use super::*;
     #[test]
     fn where_ffmpeg_may_be() {
-        let root = std::env::temp_dir().join(format!("tidepull-ffmpeg-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("eyedm-ffmpeg-{}", std::process::id()));
         let (a, b) = (root.join("a"), root.join("b"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();

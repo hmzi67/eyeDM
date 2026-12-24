@@ -7,7 +7,7 @@ version = "0.3.0"
 edition = "2021"
 publish = false
 license = "MIT"
-repository = "https://github.com/SarmadRazaq/tidepull"
+repository = "https://github.com/hmzi67/eyeDM"
 
 # Pins matter: this project builds with the windows-gnu toolchain and no C compiler.
 # Newer windows-sys / schannel / native-tls use raw-dylib, which needs external binutils.

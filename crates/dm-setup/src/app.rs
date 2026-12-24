@@ -1,4 +1,4 @@
-//! Finding a running Tidepull of one installation and asking it to close.
+//! Finding a running EyeDM of one installation and asking it to close.
 use crate::win::{self, same_place, wide, Process};
 use crate::{code, Fail, Log, Res, APP_EXE, YTDLP};
 use std::path::Path;
@@ -9,8 +9,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 // The app's side of this is in dm-api (browser.rs) and dm-app (ui/main_window.rs). A test
 // compares these with the source there.
-pub const HIDDEN_CLASS: &str = "TidepullMessages";
-pub const MAIN_CLASS: &str = "TidepullMain";
+pub const HIDDEN_CLASS: &str = "EyeDMMessages";
+pub const MAIN_CLASS: &str = "EyeDMMain";
 /// File > Exit. The app itself asks when downloads are running, and saves its state.
 pub const CMD_EXIT: usize = 1005;
 
@@ -79,15 +79,15 @@ pub fn close(dir: &Path, wait: Duration, log: &Log, go_on: &dyn Fn() -> bool) ->
         }
         for (pid, _) in &now {
             if !asked.contains(pid) && ask(*pid) {
-                log.line(format!("asked Tidepull (process {pid}) to close"));
+                log.line(format!("asked EyeDM (process {pid}) to close"));
                 asked.push(*pid);
             }
         }
         if !go_on() || Instant::now() >= end {
-            log.line("Tidepull did not close");
+            log.line("EyeDM did not close");
             return Err(Fail::new(
                 code::APP_RUNNING,
-                "Tidepull is still running. Close it with File > Exit, then try again.",
+                "EyeDM is still running. Close it with File > Exit, then try again.",
             ));
         }
         match now.first() {
@@ -116,10 +116,7 @@ mod tests {
             "../../dm-api/src/browser.rs",
             format!("const HIDDEN_CLASS: &str = \"{HIDDEN_CLASS}\";"),
         );
-        has(
-            "ui/options.rs",
-            "const RUN_NAME: &str = \"Tidepull\";".into(),
-        );
+        has("ui/options.rs", "const RUN_NAME: &str = \"EyeDM\";".into());
         has("ui/options.rs", "\\\"{}\\\" --minimized".into());
     }
 }

@@ -2,7 +2,7 @@
 //! is reported complete is exactly one version of the server's file, never a mixture.
 //!
 //! Every case follows from its seed, except for timing. To repeat one:
-//! `TIDEPULL_SEED=17 cargo test -p dm-engine --test random`
+//! `EYEDM_SEED=17 cargo test -p dm-engine --test random`
 //!
 //! Left out on purpose, because without ETag and Last-Modified nobody could notice them:
 //! - A change that leaves the compared 64 bytes as they were. Versions here differ in every
@@ -204,7 +204,7 @@ fn case(seed: u64) -> String {
 
 #[test]
 fn complete_means_one_version() {
-    let one = std::env::var("TIDEPULL_SEED")
+    let one = std::env::var("EYEDM_SEED")
         .ok()
         .and_then(|s| s.parse::<u64>().ok());
     let (first, last) = one.map_or((0, CASES), |s| (s, s + 1));

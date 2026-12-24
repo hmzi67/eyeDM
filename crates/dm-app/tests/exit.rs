@@ -156,9 +156,9 @@ fn exit_question() {
     });
     r.add(vec![item(&url(1))]);
     r.dialog(INFO);
-    let main = unsafe { FindWindowW(wide("TidepullMain").as_ptr(), null()) };
+    let main = unsafe { FindWindowW(wide("EyeDMMain").as_ptr(), null()) };
     unsafe { PostMessageW(main, WM_COMMAND, EXIT, 0) };
-    let q = r.dialog("Exit Tidepull");
+    let q = r.dialog("Exit EyeDM");
     std::thread::sleep(Duration::from_millis(1000));
     // The same address again brings the question up again.
     r.add(vec![item(&u)]);

@@ -103,7 +103,7 @@ const NODE: i32 = 29;
 const ROW: i32 = 64;
 /// Speeds kept for the picture, two a second.
 const TIDE: usize = 60;
-const CLASS: &str = "TidepullMain";
+const CLASS: &str = "EyeDMMain";
 const WM_UPDATE: u32 = WM_APP + 10;
 const ID_TOOL: usize = 10;
 const ID_TREE: usize = 11;
@@ -172,7 +172,7 @@ pub fn create(a: &App, minimized: bool) {
     let style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
     let w = create_window(
         CLASS,
-        "Tidepull",
+        "EyeDM",
         style,
         0,
         (CW_USEDEFAULT, 0, 100, 100),
@@ -398,7 +398,7 @@ fn main_menu(start: Vec<M>, stop: Vec<M>) -> Vec<M> {
             vec![
                 c(cmd::KEYS, "&Keyboard shortcuts"),
                 c(cmd::DATA_FOLDER, "Open the &data folder"),
-                c(cmd::ABOUT, "&About Tidepull"),
+                c(cmd::ABOUT, "&About EyeDM"),
             ],
         ),
         Sep,
@@ -1254,7 +1254,7 @@ fn paint(w: Wnd) {
         }
         picture_app(dc, s(30), s(16), s(18));
         let n = theme::rect(s(56), s(16), l.side - s(64), s(34));
-        theme::line_text(dc, font(Face::Title), "Tidepull", n, p.deep_text);
+        theme::line_text(dc, font(Face::Title), "EyeDM", n, p.deep_text);
         paint_speed(dc, &l.speed);
     });
 }
@@ -1894,8 +1894,8 @@ fn close(w: Wnd) {
     if !a.ui().tray_notice_shown {
         a.update_ui(|u| u.tray_notice_shown = true);
         small::notice(
-            "Tidepull is still running",
-            "Closing the window keeps Tidepull in the notification area next to the clock, so \
+            "EyeDM is still running",
+            "Closing the window keeps EyeDM in the notification area next to the clock, so \
              downloads and schedules go on.\n\nTo close it completely, right-click its icon there \
              and choose Exit. You can change this on the General page of Options.",
         );

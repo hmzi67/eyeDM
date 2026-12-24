@@ -1,5 +1,5 @@
 //! The program is born inside a job object that dies with its last handle, so the tree also
-//! ends when Tidepull is killed. It inherits three pipes, a short environment and no window.
+//! ends when EyeDM is killed. It inherits three pipes, a short environment and no window.
 use super::POLL;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
