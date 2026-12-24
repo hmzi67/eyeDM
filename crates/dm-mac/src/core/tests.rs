@@ -1,6 +1,8 @@
 use super::*;
 use dm_api::browser::socket_path;
 use dm_testserver::{Resource, TestServer};
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 
@@ -8,6 +10,8 @@ struct Rig {
     core: Arc<Core>,
     server: TestServer,
     dir: PathBuf,
+    /// Came together with the one that was waited for.
+    rest: RefCell<VecDeque<Value>>,
 }
 impl Rig {
     fn new(name: &str) -> Rig {
@@ -18,6 +22,7 @@ impl Rig {
             core: Core::start(dir.join("data"), Arc::new(|| {})).unwrap(),
             server: TestServer::start().unwrap(),
             dir,
+            rest: RefCell::default(),
         };
         // Never the real Downloads folder.
         r.run(json!({ "c": "options", "connections": 4, "limit": null, "dir": r.dir.join("out"), "at_once": 2 }));
@@ -31,11 +36,16 @@ impl Rig {
     fn wait(&self, f: impl Fn(&Value) -> bool) -> Value {
         let end = Instant::now() + Duration::from_secs(10);
         while Instant::now() < end {
+            let mut rest = self.rest.borrow_mut();
             for v in self.core.drain().iter().flat_map(|v| v.as_array().unwrap()) {
-                if f(v) {
-                    return v.clone();
+                rest.push_back(v.clone());
+            }
+            while let Some(v) = rest.pop_front() {
+                if f(&v) {
+                    return v;
                 }
             }
+            drop(rest);
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("it did not come");
@@ -228,6 +238,7 @@ fn part_of(r: &Rig, name: &str, size: u64) -> u64 {
     while r.core.progress()[0]["part"].as_f64().unwrap_or(0.0) < 0.1 {
         assert!(Instant::now() < end, "{}", r.core.progress());
         r.core.drain();
+        r.rest.borrow_mut().clear();
         std::thread::sleep(Duration::from_millis(20));
     }
     r.run(json!({ "c": "stop", "ids": [id] }));

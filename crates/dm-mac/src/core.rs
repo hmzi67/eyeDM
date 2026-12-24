@@ -1149,6 +1149,16 @@ impl Core {
                 .filter(|i| !matches!(i.status, Status::Complete | Status::Failed(_)))
                 .map(|i| i.url.clone())
                 .collect();
+            // Those on their way into the list are not in it yet.
+            seen.extend(
+                n.offers
+                    .values()
+                    .filter(|o| o.sent)
+                    .filter_map(|o| match &o.what {
+                        What::File { request, .. } => Some(request.url.clone()),
+                        _ => None,
+                    }),
+            );
             let mut waiting = false;
             let tokens: Vec<u64> = n.offers.keys().copied().collect();
             for t in tokens {
