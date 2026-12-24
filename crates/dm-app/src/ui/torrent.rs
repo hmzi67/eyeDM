@@ -226,7 +226,8 @@ impl Dialog for Torrent {
         w.set(
             SHARING,
             "While a torrent downloads, parts of it are also sent to others, and they can see your \
-             IP address. A proxy does not hide it. Only download what you may share.",
+             IP address. A proxy does not hide it. Only download what you may share. \
+             Windows may ask whether aria2c may use the network.",
         );
         let l = w.item(LIST);
         lv::style(
@@ -308,6 +309,13 @@ pub fn take_magnets(text: &str) -> (bool, Vec<String>) {
     }
     for m in all.iter().take(MAX) {
         open(TorrentSource::Magnet(m.clone()), Show::Front);
+    }
+    if all.len() > MAX {
+        let t = format!(
+            "Only the first {MAX} of {} magnet links were opened.",
+            all.len()
+        );
+        small::notice("Too many torrents at once", &t);
     }
     (!all.is_empty(), urls::extract(&rest))
 }

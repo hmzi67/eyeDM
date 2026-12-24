@@ -3,12 +3,12 @@
 //! keyboard and screen readers work as usual.
 use super::{batch, prompts, small, tray};
 use crate::app::{app, App};
+use crate::format;
 use crate::icons::{self, Art};
 use crate::model::{self, Caps, Filter, Mood, Scope, SortBy};
 use crate::win32::gdi::{self, Icon, ImageList};
 use crate::win32::theme::{self, Face};
 use crate::win32::{listview as lv, *};
-use crate::{format, urls};
 use dm_api::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -907,11 +907,12 @@ fn import(w: Wnd) {
     } else {
         std::fs::read(&p).map_err(|e| e.to_string())
     };
-    match read.map(|b| urls::extract(&String::from_utf8_lossy(&b))) {
-        Ok(v) if !v.is_empty() => batch::open(v),
+    match read.map(|b| super::torrent::take_magnets(&String::from_utf8_lossy(&b))) {
+        Ok((_, v)) if !v.is_empty() => batch::open(v),
+        Ok((true, _)) => {}
         Ok(_) => small::notice(
             "No addresses found",
-            "The file has no http, https or ftp addresses.",
+            "The file has no http, https, ftp or magnet addresses.",
         ),
         Err(e) => small::notice("The file could not be read", &e),
     }

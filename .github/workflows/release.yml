@@ -67,6 +67,7 @@ jobs:
           for f in EyeDM eyedm-host aria2c; do
             [ "$(lipo -archs "EyeDM.app/Contents/MacOS/$f")" = ${{ matrix.arch }} ]
           done
+          EyeDM.app/Contents/MacOS/aria2c --version | grep '^aria2 version'
           mkdir -p "$RUNNER_TEMP/home/Library/Application Support/Google/Chrome"
           HOME="$RUNNER_TEMP/home" ./install.sh
       - uses: actions/upload-artifact@v7

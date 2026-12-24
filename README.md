@@ -138,7 +138,8 @@ higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](
 
 - **Torrents:** while one downloads, parts of it are also sent to others, at up to 512 KB/s, and they can see your IP
   address. A proxy does not hide it. Sending stops when the download is complete. Only download what you may share.
-  Torrents of version 2 alone are not supported.
+  Torrents of version 2 alone are not supported. The firewall may ask whether `aria2c`, the part for torrents, may
+  accept connections; without that, a download still works, but can be slower.
 - **Video:** nothing with DRM, and nothing that needs a login. Only download what you may save.
 - **Live broadcasts:** only HLS streams with picture and sound together and without encryption. Recording starts when you
   press Record, not at the beginning of the broadcast, and cannot be paused.
