@@ -224,8 +224,15 @@ impl Run {
         }
     }
 
+    /// From now on the segment files get ahead of the state. No connection is open yet, and
+    /// they hold nothing but what the table says.
     fn set_dirty(&self) -> Result<(), EngineError> {
-        lock(&self.shared.core).rec.clean = false;
+        let boot = crate::winfs::boot_id(&self.shared.folder);
+        {
+            let mut c = lock(&self.shared.core);
+            c.rec.clean = false;
+            c.rec.boot = boot;
+        }
         self.shared.save()
     }
 
@@ -616,7 +623,11 @@ pub fn reset(s: &Shared) -> Result<(), EngineError> {
         c.rec.assembly.take().map(|a| a.part)
     };
     // The state first: a crash in between leaves stray files, not wrong data.
-    lock(&s.core).rec.clean = false;
+    {
+        let mut c = lock(&s.core);
+        c.rec.clean = false;
+        c.rec.boot = None;
+    }
     s.save()?;
     prune_segments(&s.folder, &|_| false).map_err(|e| disk_err(&e))?;
     crate::store::remove_dir(&crate::video::folder(&s.folder)).map_err(|e| disk_err(&e))?;

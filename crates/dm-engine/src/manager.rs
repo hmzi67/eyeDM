@@ -1551,6 +1551,7 @@ impl Manager {
             last_modified: None,
             no_range: false,
             refreshed: false,
+            boot: None,
             clean: true,
             size: None,
             next_seg: 0,

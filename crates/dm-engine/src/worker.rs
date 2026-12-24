@@ -23,9 +23,12 @@ const WIDE: u64 = 4096;
 const PLACES: u64 = 12;
 /// A slow server is not asked for more of them after this. The response with the data waits.
 const CHECK_TIME: Duration = Duration::from_secs(5);
-/// Time from one flush to the next. A new connection starts at one second and doubles up
-/// to this, so that even a program that keeps crashing early gets ahead.
-const SYNC_EVERY: Duration = Duration::from_secs(5);
+/// Time from one flush to the next, which is what a power cut costs. On a slow disk it is
+/// `SYNC_SHARE` times as long as the last flush took, so that flushing stays at 2 % of the
+/// time, but never more than `SYNC_MOST`.
+const SYNC_EVERY: Duration = Duration::from_secs(1);
+const SYNC_MOST: Duration = Duration::from_secs(5);
+const SYNC_SHARE: u32 = 50;
 
 #[derive(Debug)]
 pub struct Failure {
@@ -828,7 +831,7 @@ impl Job {
         let limiters = [&self.env.global, &self.shared.limiter];
         let mut buf = vec![0u8; 64 * 1024];
         let mut synced_at = Instant::now();
-        let mut pause = Duration::from_secs(1);
+        let mut pause = SYNC_EVERY;
         loop {
             let Some(want) = acquire(&limiters, buf.len() as u64, &|| self.cancelled()) else {
                 return End::Cancelled;
@@ -883,9 +886,10 @@ impl Job {
                 return End::Done;
             }
             if synced_at.elapsed() >= pause {
+                let begun = Instant::now();
                 self.sync(file, seg, *written);
                 synced_at = Instant::now();
-                pause = (pause * 2).min(SYNC_EVERY);
+                pause = ((synced_at - begun) * SYNC_SHARE).clamp(SYNC_EVERY, SYNC_MOST);
             }
         }
     }
