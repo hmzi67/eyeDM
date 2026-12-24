@@ -6,7 +6,7 @@ use crate::state::{proxy_key, seal_page, site_key, Env, Shared, Trial};
 use crate::store::{self, *};
 use crate::util::{disk_err, lock, now_ms};
 use crate::ytdlp::{self, Work};
-use crate::{dpapi, filename, http, probe, queue, settings, winfs, VideoTools};
+use crate::{dpapi, filename, http, links, probe, queue, settings, winfs, VideoTools};
 use dm_api::browser::{header_ok, MAX_COOKIES, MAX_COOKIE_HEADER, MAX_TITLE, MAX_USER_AGENT};
 use dm_api::*;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -32,10 +32,20 @@ enum Msg {
     Accepted(u64),
     Ended(u64, u64, Outcome),
     Probed(RequestId, u64, Result<ProbeInfo, EngineError>),
+    PageRead(RequestId, u64, Result<PageLinks, EngineError>),
     VideoProbed(RequestId, u64, Result<VideoInfo, EngineError>),
     ToolUpdated(RequestId, Result<String, EngineError>),
     Shutdown,
 }
+
+type Look<T> = fn(
+    &Env,
+    &ureq::Agent,
+    &url::Url,
+    Option<&str>,
+    Option<&Credentials>,
+    &http::Browser,
+) -> Result<T, EngineError>;
 
 /// What the interface can read without asking the manager thread.
 struct View {
@@ -496,6 +506,12 @@ impl Manager {
                 if self.probes.get(&req).is_some_and(|p| p.no == no) {
                     self.probes.remove(&req);
                     self.view.emit(Event::ProbeDone { req, result });
+                }
+            }
+            Msg::PageRead(req, no, result) => {
+                if self.probes.get(&req).is_some_and(|p| p.no == no) {
+                    self.probes.remove(&req);
+                    self.view.emit(Event::PageRead { req, result });
                 }
             }
             Msg::VideoProbed(req, no, result) => {
@@ -1023,10 +1039,7 @@ impl Manager {
                 req,
                 result: Err(EngineError::InvalidState),
             }),
-            Command::ReadPage { req, .. } => self.view.emit(Event::PageRead {
-                req,
-                result: Err(EngineError::InvalidState),
-            }),
+            Command::ReadPage { req, request } => self.read_page(req, request),
             Command::UpdateVideoTool(req) => self.update_tool(req),
             Command::AddVideo { req, item } => {
                 let start = item.start;
@@ -1267,50 +1280,58 @@ impl Manager {
     }
 
     fn probe(&mut self, req: RequestId, r: RequestSpec) {
-        let go = || -> Result<Probe, EngineError> {
-            let c = check_request(&r)?;
-            let browser = http::Browser::new(&c.cookies, c.user_agent.as_deref());
-            let cancel = Arc::new(AtomicBool::new(false));
-            let proxy = self.env.proxy();
-            let agent = http::make_agent(proxy.as_ref(), self.env.read_timeout(), cancel.clone())?;
-            self.counter += 1;
-            let no = self.counter;
-            let (env, a, tx) = (self.env.clone(), agent, self.tx.clone());
-            std::thread::Builder::new()
-                .name("probe".into())
-                .spawn(move || {
-                    let r = catch_unwind(AssertUnwindSafe(|| {
-                        probe::probe(
-                            &env,
-                            &a,
-                            &c.url,
-                            c.referer.as_deref(),
-                            c.credentials.as_ref(),
-                            &browser,
-                        )
-                    }))
-                    .unwrap_or_else(|_| Err(EngineError::Io("internal error".into())));
-                    let _ = tx.send(Msg::Probed(req, no, r));
-                })
-                .map_err(|e| EngineError::Io(e.to_string()))?;
-            Ok(Probe {
-                no,
-                cancel,
-                video: false,
-            })
-        };
-        let mut go = go;
-        match go() {
-            Ok(p) => {
-                if let Some(old) = self.probes.insert(req, p) {
-                    old.cancel.store(true, Ordering::Release);
-                }
-            }
-            Err(e) => self.view.emit(Event::ProbeDone {
+        if let Err(e) = self.look(req, r, probe::probe, Msg::Probed) {
+            self.view.emit(Event::ProbeDone {
                 req,
                 result: Err(e),
-            }),
+            });
         }
+    }
+
+    fn read_page(&mut self, req: RequestId, r: RequestSpec) {
+        if let Err(e) = self.look(req, r, links::read, Msg::PageRead) {
+            self.view.emit(Event::PageRead {
+                req,
+                result: Err(e),
+            });
+        }
+    }
+
+    /// Asks a server with `f` on a thread of its own, until `CancelProbe`.
+    fn look<T: Send + 'static>(
+        &mut self,
+        req: RequestId,
+        r: RequestSpec,
+        f: Look<T>,
+        done: fn(RequestId, u64, Result<T, EngineError>) -> Msg,
+    ) -> Result<(), EngineError> {
+        let c = check_request(&r)?;
+        let browser = http::Browser::new(&c.cookies, c.user_agent.as_deref());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let proxy = self.env.proxy();
+        let agent = http::make_agent(proxy.as_ref(), self.env.read_timeout(), cancel.clone())?;
+        self.counter += 1;
+        let no = self.counter;
+        let (env, tx) = (self.env.clone(), self.tx.clone());
+        std::thread::Builder::new()
+            .name("probe".into())
+            .spawn(move || {
+                let (referer, own) = (c.referer.as_deref(), c.credentials.as_ref());
+                let go = || f(&env, &agent, &c.url, referer, own, &browser);
+                let r = catch_unwind(AssertUnwindSafe(go))
+                    .unwrap_or_else(|_| Err(EngineError::Io("internal error".into())));
+                let _ = tx.send(done(req, no, r));
+            })
+            .map_err(|e| EngineError::Io(e.to_string()))?;
+        let p = Probe {
+            no,
+            cancel,
+            video: false,
+        };
+        if let Some(old) = self.probes.insert(req, p) {
+            old.cancel.store(true, Ordering::Release);
+        }
+        Ok(())
     }
 
     fn added(&mut self, req: RequestId, start: StartMode, r: Result<u64, EngineError>) {
