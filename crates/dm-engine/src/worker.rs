@@ -128,7 +128,7 @@ pub fn judge(a: &Asked, h: &Head) -> Verdict {
         return Verdict::Bad("multipart range");
     }
     match h.status {
-        401 if h.basic.is_some() => return Verdict::Auth(h.basic.clone().flatten()),
+        401 if h.challenge.is_some() => return Verdict::Auth(h.challenge.clone().flatten()),
         200 | 203 | 206 | 416 => {}
         _ => return Verdict::Status,
     }
@@ -478,6 +478,7 @@ impl Job {
                 if_range,
                 own: link.own,
                 saved: link.saved,
+                logins: &self.env.logins,
             },
         );
         if self.cancelled() {
@@ -914,7 +915,7 @@ mod tests {
         }
         let mut h = head(401, "");
         assert_eq!(judge(&a, &h), Verdict::Status);
-        h.basic = Some(Some("r".into()));
+        h.challenge = Some(Some("r".into()));
         assert_eq!(judge(&a, &h), Verdict::Auth(Some("r".into())));
     }
 }

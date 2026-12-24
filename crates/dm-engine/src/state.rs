@@ -1,4 +1,5 @@
 //! State shared between the manager, one download's coordinator and its connections.
+use crate::digest::Logins;
 use crate::formats::{Choice, Direct};
 use crate::http::{Browser, ProxyConf};
 use crate::limiter::Limiter;
@@ -19,6 +20,7 @@ pub struct Env {
     settings: Mutex<Arc<Settings>>,
     /// Key "proxy" or a `site_key`.
     pub secrets: Mutex<HashMap<String, Credentials>>,
+    pub logins: Logins,
     pub global: Limiter,
     /// Downloads running now, of any kind.
     pub running: AtomicUsize,
@@ -43,6 +45,7 @@ impl Env {
             global: Limiter::new(settings.speed_limit),
             settings: Mutex::new(Arc::new(settings)),
             secrets: Mutex::new(secrets),
+            logins: Logins::default(),
             running: AtomicUsize::new(0),
             video,
             direct: Mutex::default(),

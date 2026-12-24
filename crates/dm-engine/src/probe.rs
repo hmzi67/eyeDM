@@ -31,6 +31,7 @@ pub fn probe(
                 if_range: None,
                 own,
                 saved: &saved,
+                logins: &env.logins,
             },
         )
         .map_err(|e| match e {

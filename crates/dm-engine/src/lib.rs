@@ -5,6 +5,7 @@
 )]
 
 mod assemble;
+mod digest;
 mod download;
 mod dpapi;
 mod filename;

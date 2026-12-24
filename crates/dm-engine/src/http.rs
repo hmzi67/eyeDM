@@ -1,4 +1,5 @@
 //! One HTTP request with our own redirect, credential and error rules, on top of ureq.
+use crate::digest::{self, Logins, Scheme};
 use crate::filename::latin1_or_utf8;
 use crate::headers::*;
 use crate::transport::{PlainProxyConnector, TcpConnector};
@@ -16,7 +17,7 @@ use ureq::unversioned::transport::NativeTlsConnector as TlsConnector;
 #[cfg(not(windows))]
 use ureq::unversioned::transport::RustlsConnector as TlsConnector;
 use ureq::unversioned::transport::{ConnectProxyConnector, Connector};
-use ureq::{Agent, Proxy, ProxyProtocol};
+use ureq::{Agent, Body, Proxy, ProxyProtocol};
 use url::Url;
 
 const MAX_REDIRECTS: usize = 10;
@@ -161,6 +162,7 @@ pub struct Request<'a> {
     pub own: Option<&'a Credentials>,
     /// Saved credentials for exactly this scheme, host and port.
     pub saved: &'a dyn Fn(&Url) -> Option<Credentials>,
+    pub logins: &'a Logins,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -174,8 +176,8 @@ pub struct Head {
     pub disposition: Option<Vec<u8>>,
     pub multipart: bool,
     pub retry_after: Option<Duration>,
-    /// A Basic challenge and its realm.
-    pub basic: Option<Option<String>>,
+    /// The site wants a login in a way we know. With its realm.
+    pub challenge: Option<Option<String>>,
     /// Compressed for the transfer only: not the bytes of the file.
     pub encoded: bool,
 }
@@ -253,6 +255,11 @@ fn text(h: &HeaderMap, n: HeaderName) -> Option<String> {
         .filter(|v| !v.is_empty() && v.len() <= 1024)
 }
 
+fn all_offers(h: &HeaderMap) -> Vec<Offer> {
+    let all = h.get_all(header::WWW_AUTHENTICATE).iter();
+    all.flat_map(|v| offers(v.as_bytes())).collect()
+}
+
 fn read_head(status: u16, h: &HeaderMap, url: &Url) -> Head {
     Head {
         status,
@@ -273,10 +280,7 @@ fn read_head(status: u16, h: &HeaderMap, url: &Url) -> Head {
             .is_some_and(|v| v.to_ascii_lowercase().starts_with("multipart/byteranges")),
         retry_after: text(h, header::RETRY_AFTER)
             .and_then(|v| parse_retry_after(&v, SystemTime::now())),
-        basic: h
-            .get_all(header::WWW_AUTHENTICATE)
-            .iter()
-            .find_map(|v| basic_challenge(&latin1_or_utf8(v.as_bytes()))),
+        challenge: digest::choose(&all_offers(h)).map(|(_, realm)| realm),
         encoded: encoded(h, url),
     }
 }
@@ -366,52 +370,125 @@ fn referer_for(r: Url, to: &Url) -> Option<Url> {
     r.join("/").ok()
 }
 
+/// Would the site have answered better with a login? Some never ask for one: they lead to a page
+/// where one logs in, or say that there is no such file.
+fn misses_login(status: u16, h: &HeaderMap) -> bool {
+    let kind = text(h, header::CONTENT_TYPE).unwrap_or_default();
+    match status {
+        200..=299 => kind.to_ascii_lowercase().starts_with("text/html"),
+        416 => false,
+        s => !retryable_status(s),
+    }
+}
+
+type Answer = ureq::http::Response<Body>;
+
+/// Sends the login in the way the site wants. As long as that is unknown the first request goes
+/// without: Basic would give the password away to a site that takes care not to be told it.
+/// Returns the login too, if it was sent.
+fn with_login(
+    logins: &Logins,
+    url: &Url,
+    login: Option<Credentials>,
+    call: impl Fn(Option<HeaderValue>) -> Result<Answer, HttpError>,
+) -> Result<(Answer, Option<Credentials>), HttpError> {
+    let Some(c) = login else {
+        return Ok((call(None)?, None));
+    };
+    let uri: Option<ureq::http::Uri> = request_target(url).parse().ok();
+    let uri = uri.as_ref().and_then(|u| u.path_and_query());
+    let uri = uri.map_or("/", |p| p.as_str());
+    let mut way = logins.get(url, &c.user);
+    // The site has told it only just now, so it cannot be out of date.
+    let mut fresh = false;
+    let mut left = 4;
+    loop {
+        let value = match &way {
+            None => None,
+            Some(Scheme::Basic) => basic_value(&c),
+            Some(Scheme::Digest(d)) => d.answer(&c, uri),
+        };
+        let sent = value.is_some();
+        let r = call(value)?;
+        left -= 1;
+        let status = r.status().as_u16();
+        let offers = all_offers(r.headers());
+        let offer = digest::choose(&offers).map(|(s, _)| s);
+        let next = match (&way, offer) {
+            (None, Some(s)) if status == 401 => Some(s),
+            // It may accept Basic without saying so, unless it wants a Digest we cannot do.
+            (None, None) if status == 401 => {
+                let digest = offers.iter().any(|o| o.scheme == "digest");
+                (!digest).then_some(Scheme::Basic)
+            }
+            (None, _) => misses_login(status, r.headers()).then_some(Scheme::Basic),
+            (Some(Scheme::Basic), Some(s @ Scheme::Digest(_))) if status == 401 => Some(s),
+            (Some(Scheme::Digest(_)), Some(Scheme::Digest(d))) if status == 401 => {
+                let again = d.stale || !fresh;
+                let new = logins.learn(url, &c.user, Scheme::Digest(d));
+                again.then_some(new)
+            }
+            _ => None,
+        };
+        match next {
+            Some(s) if left > 0 => way = Some(logins.learn(url, &c.user, s)),
+            _ => return Ok((r, sent.then_some(c))),
+        }
+        fresh = true;
+    }
+}
+
 pub fn send(agent: &Agent, req: &Request) -> Result<Response, HttpError> {
     let mut url = req.url.clone();
     let mut hops = Hops::new(&url);
     let mut passed = Vec::new();
     let mut referer = req.referer.and_then(|r| Some(parse_url(r).ok()?.0));
     for _ in 0..=MAX_REDIRECTS {
-        let mut b = agent.get(request_target(&url));
-        if let Some((a, z)) = req.range {
-            let z = z.map(|z| z.to_string()).unwrap_or_default();
-            b = b.header("Range", format!("bytes={a}-{z}"));
-            if let Some(v) = req.if_range {
-                b = b.header("If-Range", v);
-            }
-        }
         // Once shortened for one site, it stays so for the rest of the way.
         referer = referer.and_then(|r| referer_for(r, &url));
-        if let Some(r) = &referer {
-            b = b.header("Referer", r.as_str());
-        }
-        if let Some(v) = &req.browser.user_agent {
-            b = b.header("User-Agent", v);
-        }
-        if let Some(v) = req.browser.cookies_for(&url) {
-            b = b.header("Cookie", v);
-        }
+        let call = |login: Option<HeaderValue>| {
+            let mut b = agent.get(request_target(&url));
+            if let Some((a, z)) = req.range {
+                let z = z.map(|z| z.to_string()).unwrap_or_default();
+                b = b.header("Range", format!("bytes={a}-{z}"));
+                if let Some(v) = req.if_range {
+                    b = b.header("If-Range", v);
+                }
+            }
+            if let Some(r) = &referer {
+                b = b.header("Referer", r.as_str());
+            }
+            if let Some(v) = &req.browser.user_agent {
+                b = b.header("User-Agent", v);
+            }
+            if let Some(v) = req.browser.cookies_for(&url) {
+                b = b.header("Cookie", v);
+            }
+            if let Some(v) = login {
+                b = b.header("Authorization", v);
+            }
+            let proxy = agent.config().proxy();
+            if let Some(v) = proxy_login(proxy, &url) {
+                b = b.header("Proxy-Authorization", v);
+            }
+            let r = b.call().map_err(map_error)?;
+            // Of a tunnel ureq says so itself.
+            match r.status().as_u16() {
+                407 if proxy.is_some() && url.scheme() == "http" => Err(HttpError::ProxyAuth),
+                _ => Ok(r),
+            }
+        };
         let own = req.own.filter(|_| hops.may_send_own()).cloned();
-        let creds = own.or_else(|| hops.may_send_saved().then(|| (req.saved)(&url)).flatten());
-        if let Some(v) = creds.as_ref().and_then(basic_value) {
-            b = b.header("Authorization", v);
-        }
-        let proxy = agent.config().proxy();
-        if let Some(v) = proxy_login(proxy, &url) {
-            b = b.header("Proxy-Authorization", v);
-        }
-        let r = b.call().map_err(map_error)?;
+        let login = own.or_else(|| hops.may_send_saved().then(|| (req.saved)(&url)).flatten());
+        let (r, login) = with_login(req.logins, &url, login, call)?;
         let status = r.status().as_u16();
-        if status == 407 && proxy.is_some() && url.scheme() == "http" {
-            return Err(HttpError::ProxyAuth);
-        }
         let location = r.headers().get(header::LOCATION);
         if let (301 | 302 | 303 | 307 | 308, Some(l)) = (status, location) {
             let next = latin1_or_utf8(l.as_bytes());
             let next = url
                 .join(next.trim())
                 .map_err(|_| HttpError::Fatal(EngineError::Protocol("bad redirect".into())))?;
-            passed.extend(creds.map(|c| (url.clone(), c)));
+            passed.extend(login.map(|c| (url.clone(), c)));
             // Credentials inside a redirect are dropped by parse_url.
             url = parse_url(next.as_str()).map_err(HttpError::Fatal)?.0;
             hops.visit(&url);
@@ -420,7 +497,7 @@ pub fn send(agent: &Agent, req: &Request) -> Result<Response, HttpError> {
         return Ok(Response {
             head: read_head(status, r.headers(), &url),
             url,
-            login: creds,
+            login,
             passed,
             downgraded: hops.downgraded,
             body: Box::new(r.into_body().into_reader()),

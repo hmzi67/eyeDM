@@ -2,7 +2,7 @@
 mod common;
 use common::*;
 use dm_api::*;
-use dm_testserver::{Resource, TestServer};
+use dm_testserver::{Ask, Resource, TestServer};
 
 const MB: u64 = 1 << 20;
 
@@ -293,4 +293,159 @@ fn error_made_by_the_proxy() {
     let from = answer(&r, p, creds("bob", "right"));
     r.complete(from, id);
     assert!(!stored(&r).is_empty());
+}
+
+const DIGEST: Ask = Ask::Digest {
+    qop: true,
+    basic: false,
+    uses: 0,
+    stale: true,
+};
+
+/// Throttled, so that several connections are worth it.
+fn digest(ask: Ask) -> Resource {
+    let mut f = locked(4 * MB, 1);
+    f.throttle = Some(400_000);
+    f.ask = ask;
+    f
+}
+
+fn with_login(r: &Rig, path: &str, file: &str, password: &str) -> DownloadId {
+    let mut a = r.item(path, file);
+    a.request.credentials = Some(creds("ann", password));
+    r.add(a)
+}
+
+/// What the server was sent as logins.
+fn sent(s: &TestServer) -> Vec<String> {
+    let log = s.log().into_iter();
+    log.filter_map(|l| l.authorization).collect()
+}
+
+fn part(login: &str, key: &str) -> String {
+    let at = login.split(", ").find_map(|p| p.strip_prefix(key));
+    at.unwrap_or("").to_string()
+}
+
+fn no_basic(s: &TestServer) {
+    let all = sent(s);
+    assert!(all.iter().all(|a| a.starts_with("Digest ")), "{all:?}");
+}
+
+#[test]
+fn digest_over_several_connections() {
+    let r = Rig::new();
+    r.server.set("/a%20b", digest(DIGEST));
+    let id = with_login(&r, "/a%20b?x=%22y%22&z", "a.bin", "right");
+    r.complete(0, id);
+    r.check("a.bin", 1, 4 * MB);
+    no_basic(&r.server);
+    let all = sent(&r.server);
+    assert!(all.len() >= 4, "{}", all.len());
+    assert!(all.iter().all(|a| part(a, "nonce=") == "\"n0\""));
+    let mut counts: Vec<_> = all.iter().map(|a| part(a, "nc=")).collect();
+    counts.sort();
+    let expected: Vec<_> = (1..=all.len()).map(|n| format!("{n:08x}")).collect();
+    assert_eq!(counts, expected);
+    // Asked once, for all connections.
+    assert_eq!(r.server.log().len(), all.len() + 1);
+}
+
+/// The old form, together with Basic: the password itself is never sent.
+#[test]
+fn digest_is_preferred_to_basic() {
+    for qop in [true, false] {
+        let r = Rig::new();
+        let ask = Ask::Digest {
+            qop,
+            basic: true,
+            uses: 0,
+            stale: true,
+        };
+        r.server.set("/a", digest(ask));
+        let id = r.add(r.item("/a", "a.bin"));
+        let (p, kind) = r.prompt(0, id);
+        assert!(
+            matches!(&kind, PromptKind::AuthRequired { realm: Some(x), .. } if x == "test \"realm\""),
+            "{kind:?}"
+        );
+        let from = answer(&r, p, creds("ann", "right"));
+        r.complete(from, id);
+        r.check("a.bin", 1, 4 * MB);
+        // The stored login after a restart, when nothing is known about the site.
+        r.close();
+        r.open();
+        let id = r.add(r.item("/a", "b.bin"));
+        r.complete(0, id);
+        assert!(!sent(&r.server).is_empty());
+        no_basic(&r.server);
+    }
+}
+
+#[test]
+fn digest_with_a_wrong_password() {
+    let r = Rig::new();
+    r.server.set("/a", digest(DIGEST));
+    let id = with_login(&r, "/a", "a.bin", "wrong");
+    let (p, _) = r.prompt(0, id);
+    assert!(r.server.log().len() <= 3, "{:?}", r.server.log());
+    let from = answer(&r, p, creds("ann", "wrong too"));
+    let (p, _) = r.prompt(from, id);
+    assert!(r.server.log().len() <= 6, "{:?}", r.server.log());
+    assert!(stored(&r).is_empty());
+    let from = answer(&r, p, creds("ann", "right"));
+    r.complete(from, id);
+    r.check("a.bin", 1, 4 * MB);
+    no_basic(&r.server);
+}
+
+/// The server wants a new nonce again and again. Not every server says that this is the reason.
+#[test]
+fn digest_with_short_lived_nonces() {
+    for stale in [true, false] {
+        let r = Rig::new();
+        let ask = Ask::Digest {
+            qop: true,
+            basic: false,
+            uses: 3,
+            stale,
+        };
+        r.server.set("/a", digest(ask));
+        let id = with_login(&r, "/a", "a.bin", "right");
+        r.complete(0, id);
+        r.check("a.bin", 1, 4 * MB);
+        let id = with_login(&r, "/a", "b.bin", "right");
+        r.complete(0, id);
+        let mut nonces: Vec<_> = sent(&r.server).iter().map(|a| part(a, "nonce=")).collect();
+        nonces.sort();
+        nonces.dedup();
+        assert!(nonces.len() > 1, "{nonces:?}");
+        no_basic(&r.server);
+    }
+}
+
+/// A question that we cannot answer is no reason to send the password.
+#[test]
+fn unsupported_digest_gets_no_password() {
+    let r = Rig::new();
+    let only_int = "Digest realm=\"r\", nonce=\"n\", qop=\"auth-int\"";
+    r.server.set("/a", digest(Ask::Other(only_int)));
+    let id = with_login(&r, "/a", "a.bin", "right");
+    assert_eq!(r.failed(0, id), EngineError::AuthRequired);
+    assert_eq!(sent(&r.server), Vec::<String>::new());
+}
+
+/// Basic costs one more request for a site, not one for each connection or download.
+#[test]
+fn basic_is_asked_for_once() {
+    let r = Rig::new();
+    r.server.set("/a", digest(Ask::Basic));
+    for file in ["a.bin", "b.bin"] {
+        let from = r.mark();
+        let id = with_login(&r, "/a", file, "right");
+        r.complete(from, id);
+    }
+    let log = r.server.log();
+    assert!(log.len() >= 7, "{}", log.len());
+    assert_eq!(sent(&r.server).len() + 1, log.len());
 }

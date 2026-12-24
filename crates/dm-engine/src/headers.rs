@@ -141,36 +141,81 @@ fn decode_extended(v: &[u8]) -> Option<String> {
     }
 }
 
-/// Finds a Basic challenge. `Some(realm)` if there is one.
-pub fn basic_challenge(v: &str) -> Option<Option<String>> {
-    let lower = v.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(i) = lower[from..].find("basic") {
-        let at = from + i;
-        let end = at + 5;
-        let starts = at == 0 || matches!(lower.as_bytes()[at - 1], b' ' | b',' | b'\t');
-        let ends = lower
-            .as_bytes()
-            .get(end)
-            .is_none_or(|b| matches!(b, b' ' | b','));
-        if starts && ends {
-            let rest = v.get(end..).unwrap_or("");
-            let realm = params(rest.as_bytes(), b',')
-                .into_iter()
-                .find(|(k, _)| k == "realm")
-                .map(|(_, v)| {
-                    String::from_utf8_lossy(&v)
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(200)
-                        .collect::<String>()
-                })
-                .filter(|r| !r.is_empty());
-            return Some(realm);
-        }
-        from = end;
+/// One way to log in that a WWW-Authenticate header offers.
+#[derive(Debug, PartialEq)]
+pub struct Offer {
+    /// In lower case, like the names of the parameters.
+    pub scheme: String,
+    params: Vec<(String, Vec<u8>)>,
+}
+
+impl Offer {
+    pub fn param(&self, name: &str) -> Option<&[u8]> {
+        let p = self.params.iter().find(|(k, _)| k == name);
+        p.map(|(_, v)| &**v)
     }
-    None
+
+    /// For the user to read.
+    pub fn realm(&self) -> Option<String> {
+        let r = String::from_utf8_lossy(self.param("realm")?);
+        let r: String = r.chars().filter(|c| !c.is_control()).take(200).collect();
+        Some(r).filter(|r| !r.is_empty())
+    }
+}
+
+/// Splits at the commas outside of quotes.
+fn list(v: &[u8]) -> Vec<&[u8]> {
+    let (mut out, mut from, mut quoted, mut escaped) = (vec![], 0, false, false);
+    for (i, b) in v.iter().enumerate() {
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' if quoted => escaped = true,
+            b'"' => quoted = !quoted,
+            b',' if !quoted => {
+                out.push(v[from..i].trim_ascii());
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(v[from..].trim_ascii());
+    out
+}
+
+fn unquote(v: &[u8]) -> Vec<u8> {
+    let Some(inner) = v.strip_prefix(b"\"") else {
+        return v.to_vec();
+    };
+    let (mut out, mut rest) = (Vec::new(), inner.iter());
+    while let Some(b) = rest.next().filter(|b| **b != b'"') {
+        out.extend(if *b == b'\\' { rest.next() } else { Some(b) });
+    }
+    out
+}
+
+/// The commas between the offers of one header and those between the parameters of an offer
+/// look the same.
+pub fn offers(v: &[u8]) -> Vec<Offer> {
+    let mut all: Vec<Offer> = Vec::new();
+    let lower = |v: &[u8]| String::from_utf8_lossy(v.trim_ascii()).to_ascii_lowercase();
+    for part in list(v).into_iter().filter(|p| !p.is_empty()) {
+        let word = part.iter().position(|b| matches!(b, b' ' | b'\t' | b'='));
+        let (word, rest) = part.split_at(word.unwrap_or(part.len()));
+        let mut param = part;
+        if !rest.trim_ascii_start().starts_with(b"=") {
+            all.push(Offer {
+                scheme: lower(word),
+                params: vec![],
+            });
+            param = rest;
+        }
+        let eq = param.iter().position(|b| *b == b'=');
+        if let (Some(i), Some(o)) = (eq, all.last_mut()) {
+            let value = unquote(param[i + 1..].trim_ascii());
+            o.params.push((lower(&param[..i]), value));
+        }
+    }
+    all
 }
 
 /// Same validator, ignoring the weak marker.
@@ -255,15 +300,41 @@ mod tests {
     }
 
     #[test]
-    fn challenges() {
+    fn logins_offered() {
+        let all = |s: &str| {
+            let all = offers(s.as_bytes()).into_iter();
+            all.map(|o| (o.scheme.clone(), o.realm()))
+                .collect::<Vec<_>>()
+        };
+        let one = |s: &str, r: Option<&str>| (s.to_string(), r.map(String::from));
+        let mine = one("basic", Some("My, site"));
+        assert_eq!(all("Basic realm=\"My, site\""), std::slice::from_ref(&mine));
+        assert_eq!(all("BASIC\tRealm = \"My, site\""), [mine]);
         assert_eq!(
-            basic_challenge("Basic realm=\"My, site\""),
-            Some(Some("My, site".into()))
+            all("Digest realm=\"x\", nonce=n, Basic"),
+            [one("digest", Some("x")), one("basic", None)]
         );
-        assert_eq!(basic_challenge("Digest realm=\"x\", Basic"), Some(None));
-        assert_eq!(basic_challenge("Digest realm=\"x\""), None);
-        assert_eq!(basic_challenge("NotBasic"), None);
-        assert_eq!(basic_challenge(""), None);
+        assert_eq!(
+            all("Negotiate, , NTLM abc==, Basic realm=a b"),
+            [
+                one("negotiate", None),
+                one("ntlm", None),
+                one("basic", Some("a b"))
+            ]
+        );
+        // Not an offer of Basic.
+        assert_eq!(
+            all("Digest realm=\"a \\\", Basic realm=b\""),
+            [one("digest", Some("a \", Basic realm=b"))]
+        );
+        assert_eq!(all("NotBasic"), [one("notbasic", None)]);
+        assert_eq!(all("realm=\"x\""), []);
+        assert_eq!(all(""), []);
+        assert_eq!(all("Basic realm=\"\\"), [one("basic", None)]);
+        let d = offers(b"Digest nonce=\"a==\",qop=\"auth,auth-int\", stale=TRUE").remove(0);
+        assert_eq!(d.param("nonce"), Some(&b"a=="[..]));
+        assert_eq!(d.param("qop"), Some(&b"auth,auth-int"[..]));
+        assert_eq!(d.param("stale"), Some(&b"TRUE"[..]));
     }
 
     #[test]

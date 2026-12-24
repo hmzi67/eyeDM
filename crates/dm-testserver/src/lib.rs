@@ -1,6 +1,7 @@
 //! Small HTTP server that misbehaves on request. Listens on 127.0.0.1 only.
 //! For tests and hand testing; not for real use.
-use std::collections::{HashMap, VecDeque};
+use sha2::{Digest as _, Sha256};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -43,6 +44,25 @@ pub enum Length {
     Close,
 }
 
+/// How a path with `auth` asks for its login.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    Basic,
+    /// With SHA-256.
+    Digest {
+        /// Without: the form of RFC 2069.
+        qop: bool,
+        /// Offer (and accept) Basic as well.
+        basic: bool,
+        /// So many requests, then a new nonce. 0: it lasts.
+        uses: usize,
+        /// Say so when a nonce is too old.
+        stale: bool,
+    },
+    /// This challenge, which nothing satisfies.
+    Other(&'static str),
+}
+
 /// How one path behaves.
 #[derive(Clone, Debug)]
 pub struct Resource {
@@ -63,10 +83,9 @@ pub struct Resource {
     pub drop_after: Option<(u64, u32)>,
     /// Send nothing more after this many body bytes, but keep the connection open.
     pub stall_after: Option<u64>,
-    /// Basic credentials.
+    /// User and password.
     pub auth: Option<(String, String)>,
-    /// Answer 401 without offering Basic.
-    pub digest_only: bool,
+    pub ask: Ask,
     /// 403 unless the Cookie header has this pair.
     pub cookie: Option<String>,
     /// 403 unless the User-Agent starts like this.
@@ -112,7 +131,7 @@ impl Resource {
             drop_after: None,
             stall_after: None,
             auth: None,
-            digest_only: false,
+            ask: Ask::Basic,
             cookie: None,
             user_agent: None,
             referer: None,
@@ -167,6 +186,8 @@ struct Shared {
     forwarded: AtomicUsize,
     tunnels: AtomicUsize,
     generation: AtomicU64,
+    /// The number of the current nonce, and the counters seen with it, by client.
+    nonce: Mutex<(u32, HashSet<String>)>,
 }
 
 pub struct TestServer {
@@ -482,6 +503,78 @@ fn parse_range(v: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
     Some(if r.0 < r.1 { Ok(r) } else { Err(()) })
 }
 
+/// Checks the login. The error is the header lines that ask for it.
+fn admit(s: &Shared, res: &Resource, r: &Req) -> Result<(), String> {
+    let Some((user, password)) = &res.auth else {
+        return Ok(());
+    };
+    let sent = r.get("authorization").unwrap_or("");
+    let is_basic = sent == basic(user, password);
+    let ask_basic = "WWW-Authenticate: Basic realm=\"test realm\"\r\n";
+    let (qop, both, uses, stale) = match &res.ask {
+        Ask::Basic if is_basic => return Ok(()),
+        Ask::Basic => return Err(ask_basic.into()),
+        Ask::Other(o) => return Err(format!("WWW-Authenticate: {o}\r\n")),
+        Ask::Digest { basic: true, .. } if is_basic => return Ok(()),
+        Ask::Digest {
+            qop,
+            basic,
+            uses,
+            stale,
+        } => (*qop, *basic, *uses, *stale),
+    };
+    let realm = "test \"realm\"";
+    let hash = |t: String| -> String {
+        let h = Sha256::digest(t.as_bytes());
+        h.iter().map(|b| format!("{b:02x}")).collect()
+    };
+    // No value in these tests has a comma.
+    let sent: HashMap<&str, String> = sent
+        .strip_prefix("Digest ")
+        .unwrap_or("")
+        .split(", ")
+        .filter_map(|p| p.split_once('='))
+        .map(|(k, v)| (k, v.trim_matches('"').replace("\\\"", "\"")))
+        .collect();
+    let get = |k: &str| sent.get(k).cloned().unwrap_or_default();
+    let (nonce, nc) = (get("nonce"), get("nc"));
+    let who = hash(format!("{user}:{realm}:{password}"));
+    let what = hash(format!("{}:{}", r.method, r.target));
+    let middle = match qop {
+        true => format!("{nc}:{}:auth:", get("cnonce")),
+        false => String::new(),
+    };
+    let right = get("response") == hash(format!("{who}:{nonce}:{middle}{what}"))
+        && get("uri") == r.target
+        && get("username") == *user
+        && get("opaque") == "a==";
+    let mut now = lock(&s.nonce);
+    let known = nonce == format!("n{}", now.0);
+    // Without qop nothing is counted. A counter seen before could be a replay.
+    if right && known && (!qop || now.1.insert(nc + &get("cnonce"))) {
+        if uses > 0 && now.1.len() >= uses {
+            *now = (now.0 + 1, HashSet::new());
+        }
+        return Ok(());
+    }
+    let mut ask = format!(
+        "WWW-Authenticate: Digest realm=\"test \\\"realm\\\"\", nonce=\"n{}\", \
+         algorithm=SHA-256, opaque=\"a==\"",
+        now.0
+    );
+    if qop {
+        ask += ", qop=\"auth, auth-int\"";
+    }
+    if stale && right && !known {
+        ask += ", stale=true";
+    }
+    ask += "\r\n";
+    Err(match both {
+        true => format!("{ask_basic}{ask}"),
+        false => ask,
+    })
+}
+
 struct Counted<'a>(&'a Shared, String);
 impl Drop for Counted<'_> {
     fn drop(&mut self) {
@@ -517,14 +610,8 @@ fn respond(s: &Shared, c: &mut TcpStream, r: &Req) -> io::Result<()> {
     if let Some((status, after)) = res.errors.front() {
         return simple(c, *status, &retry(*after), "error\n");
     }
-    if let Some((u, p)) = &res.auth {
-        if r.get("authorization") != Some(&*basic(u, p)) {
-            let kind = match res.digest_only {
-                true => "Digest realm=\"test realm\", nonce=\"1\"",
-                false => "Basic realm=\"test realm\"",
-            };
-            return simple(c, 401, &format!("WWW-Authenticate: {kind}\r\n"), "who?\n");
-        }
+    if let Err(offers) = admit(s, &res, r) {
+        return simple(c, 401, &offers, "who?\n");
     }
     if res.method.is_some_and(|m| m != r.method) {
         return simple(c, 405, "", "not this way\n");

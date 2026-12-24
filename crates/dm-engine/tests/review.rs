@@ -420,7 +420,7 @@ fn f7_login_for_another_port() {
         .server
         .log()
         .iter()
-        .map(|l| l.authorization.clone())
+        .filter_map(|l| l.authorization.clone())
         .collect();
     sent.dedup();
     assert_eq!(sent.len(), 1);
@@ -566,7 +566,9 @@ fn f11_content_encoding() {
 #[test]
 fn f12_forgotten_login_is_not_used_even_if_the_backup_is_stuck() {
     let r = Rig::new();
-    r.server.set("/a", Resource::new(1000, 1));
+    let mut f = Resource::new(1000, 1);
+    f.auth = Some(("ann".into(), "2".into()));
+    r.server.set("/a", f);
     let site = |value| Command::SetSecret {
         slot: SecretSlot::Site {
             host: format!("127.0.0.1:{}", r.server.port()),
@@ -579,7 +581,9 @@ fn f12_forgotten_login_is_not_used_even_if_the_backup_is_stuck() {
     r.until("backup", || bak.exists());
     let id = r.add(r.item("/a", "a.bin"));
     r.complete(0, id);
-    assert!(r.server.log()[0].authorization.is_some());
+    let used = |r: &Rig| r.server.log().iter().any(|l| l.authorization.is_some());
+    assert!(used(&r));
+    r.server.edit("/a", |f| f.auth = None);
     // Readable and writable by others, but not deletable.
     let stuck = std::fs::OpenOptions::new()
         .read(true)
@@ -595,7 +599,7 @@ fn f12_forgotten_login_is_not_used_even_if_the_backup_is_stuck() {
     let id = r.add(r.item("/a", "b.bin"));
     r.complete(0, id);
     drop(stuck);
-    assert!(r.server.log()[0].authorization.is_none());
+    assert!(!used(&r));
 }
 
 /// Weak test in the first version: there the total was wrong as well.
