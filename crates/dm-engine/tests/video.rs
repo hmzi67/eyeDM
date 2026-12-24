@@ -340,6 +340,25 @@ fn pieces_are_never_doubled_or_torn() {
     pieces(false);
 }
 
+/// Stopped when only half of the first piece is there.
+#[test]
+fn first_piece_torn() {
+    let v = Video::new(json!({"rate": 3_000_000, "pieces": 60_000, "gap_ms": 700}));
+    let mut item = v.item("1|0|720@0|mp4|hls-720");
+    item.choice.size = None;
+    let id = v.try_add(item).unwrap();
+    v.r.until("half a piece", || {
+        all_files(&v.folder(id))
+            .iter()
+            .any(|(p, b)| p.extension().is_some_and(|e| e == "part") && !b.is_empty())
+    });
+    let from = v.r.mark();
+    v.r.stop(id);
+    v.r.send(Command::Resume(vec![id]));
+    v.r.complete(from, id);
+    v.check("film.mp4", &[("hls-720", 300_000)]);
+}
+
 /// The real yt-dlp counts wrongly after going on with these; see video.rs.
 #[test]
 fn pieces_with_a_header() {
@@ -366,7 +385,17 @@ fn pieces(header: bool) {
         if done.is_some() {
             break;
         }
-        v.r.stop(id);
+        let last = v.r.mark();
+        v.r.send(Command::Stop(vec![id]));
+        // It may have come to its end just before.
+        let stopped = v.r.wait(last, |e| match e {
+            Event::Changed(i) if i.status == Status::Stopped => Some(true),
+            Event::Completed(_) => Some(false),
+            _ => None,
+        });
+        if !stopped {
+            break;
+        }
         stops += 1;
         if n % 3 == 0 {
             v.r.close();
