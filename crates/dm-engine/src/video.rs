@@ -3,7 +3,8 @@
 //! It runs on the coordinator's thread and tells its outcome like any other download.
 use crate::assemble::{assemble_video, Trouble};
 use crate::download::{coordinate, Outcome};
-use crate::formats::{Choice, Direct};
+use crate::filename;
+use crate::formats::{wished, Choice, Direct};
 use crate::join::{self, header_len, Joined};
 use crate::proc;
 use crate::splitter::Table;
@@ -228,6 +229,7 @@ impl Run<'_> {
             }
             let before = self.bytes();
             let made = match self.parts() {
+                None if self.wish().is_some() => self.choose(&page),
                 None if self.direct() => self.fetch(&page),
                 None => self.attempt(&page),
                 Some(p) => self.join(&p),
@@ -247,7 +249,7 @@ impl Run<'_> {
                 }
                 Err(End::Fault(f)) if f.gone && restarts < MAX_RESTARTS => {
                     restarts += 1;
-                    match self.choose_again(&page) {
+                    match self.choose(&page) {
                         Ok(()) => continue,
                         Err(End::Fault(f)) => f,
                         Err(_) => return Outcome::Stopped,
@@ -295,21 +297,32 @@ impl Run<'_> {
         crate::download::reset(self.s)
     }
 
-    /// The old formats are gone: the same height again, from the start.
-    fn choose_again(&mut self, page: &VideoPage) -> Result<(), End> {
+    fn wish(&self) -> Option<VideoQuality> {
+        lock(&self.s.core).rec.video.as_ref()?.wish
+    }
+
+    /// Nobody has chosen a format yet, or the old ones are gone: then the same height again, from
+    /// the start.
+    fn choose(&mut self, page: &VideoPage) -> Result<(), End> {
         let t = Tools::find(&self.env.video)?;
         let work = Work(&self.work);
         let v = ytdlp::describe(self.env, &t, page, self.choice.source, &work, self.stop)?;
         if self.stopped() {
             return Err(End::Stopped);
         }
-        let found = self.choice.same_quality(&v.found).ok_or_else(|| {
-            let text = "this quality is no longer offered".to_string();
-            EngineError::Video(VideoError::Failed(text))
-        })?;
+        let (found, text) = match self.wish() {
+            Some(q) => (wished(q, &v.found), "there is no sound on its own"),
+            None => (
+                self.choice.same_quality(&v.found),
+                "this quality is no longer offered",
+            ),
+        };
+        let found = found.ok_or_else(|| VideoError::Failed(text.into()))?;
         self.wipe()?;
-        self.choice = found.choice.clone();
+        let old = std::mem::replace(&mut self.choice, found.choice.clone());
+        self.new_ext(&old.ext, &found.choice.ext);
         if let Some(v) = lock(&self.s.core).rec.video.as_mut() {
+            v.wish = None;
             v.choice = self.choice.key();
             v.expected = found.size;
             v.direct = self.env.direct(page, &self.choice).is_some();
@@ -317,6 +330,13 @@ impl Run<'_> {
         }
         self.s.save()?;
         Ok(())
+    }
+
+    /// Gives the file the extension of what it is going to be. A dot in a title is not one.
+    fn new_ext(&self, old: &str, new: &str) {
+        let name = &mut lock(&self.s.core).rec.file_name;
+        let stem = name.strip_suffix(&format!(".{old}")).unwrap_or(name);
+        *name = filename::with_ext(stem, &format!(".{new}"));
     }
 
     /// The complete parts, if they are still there.

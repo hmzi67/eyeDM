@@ -1,5 +1,5 @@
 //! Everything that is said to yt-dlp and understood from it.
-use crate::formats::{self, Video};
+use crate::formats::{self, List, Video};
 use crate::http::ProxyConf;
 use crate::proc::{self, Tree};
 use crate::state::Env;
@@ -749,25 +749,25 @@ fn collect(
     })
 }
 
-/// Asks for the formats of one source.
-pub fn describe(
+/// What yt-dlp says about one source, as JSON.
+fn ask(
     env: &Env,
     t: &Tools,
     page: &VideoPage,
     source: usize,
+    more: &[&str],
     work: &Work,
     cancel: &AtomicBool,
-) -> Result<Video, Fault> {
+) -> Result<Vec<u8>, Fault> {
     let c = Config::request(env, page, source)?;
     work.prepare(&|| cancel.load(Ordering::Acquire))?;
-    // Two are enough to see that it is a list.
-    let args = [
+    let mut args = vec![
         "--no-update",
         "--dump-single-json",
-        "--playlist-items=1:2",
         "--retries=2",
         "--extractor-retries=2",
     ];
+    args.extend(more);
     let run = spawn(t, &args, c, work)?;
     let o = collect(run, PROBE_LIMIT, Duration::ZERO, cancel);
     let _ = work.clean();
@@ -777,13 +777,49 @@ pub fn describe(
     if o.code != 0 && empty {
         return Err(o.errors.fault());
     }
-    let json = json.ok_or(VideoError::Failed("yt-dlp gave no usable answer".into()))?;
+    Ok(json.ok_or(VideoError::Failed("yt-dlp gave no usable answer".into()))?)
+}
+
+/// Asks for the formats of one source.
+pub fn describe(
+    env: &Env,
+    t: &Tools,
+    page: &VideoPage,
+    source: usize,
+    work: &Work,
+    cancel: &AtomicBool,
+) -> Result<Video, Fault> {
+    // Two are enough to see that it is a list.
+    let json = ask(
+        env,
+        t,
+        page,
+        source,
+        &["--playlist-items=1:2"],
+        work,
+        cancel,
+    )?;
     let mut v = formats::read(&json, t.ffmpeg.is_some())?;
     for f in &mut v.found {
         f.choice.source = source;
     }
     env.learn_direct(page, source, std::mem::take(&mut v.direct));
     Ok(v)
+}
+
+/// The videos of a playlist, without asking for each of them.
+pub fn list(
+    env: &Env,
+    page: &VideoPage,
+    work: &Work,
+    cancel: &AtomicBool,
+) -> Result<List, EngineError> {
+    let t = Tools::find(&env.video)?;
+    // One more than wanted shows that there are more. The later "--yes-playlist" wins.
+    let items = format!("--playlist-items=1:{}", formats::MAX_LIST + 1);
+    let more = ["--flat-playlist", "--yes-playlist", &items];
+    let json = ask(env, &t, page, 0, &more, work, cancel).map_err(|f| f.error)?;
+    formats::read_list(&json, &page.url).map_err(EngineError::Video)
 }
 
 /// The page first, then the streams its player was seen to load.

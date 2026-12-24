@@ -108,7 +108,7 @@ fn main() {
         say(f.text("version").unwrap_or("2026.12.12").into());
         0
     } else if has("--dump-single-json") {
-        f.describe()
+        f.describe(has("--flat-playlist"))
     } else {
         f.download()
     };
@@ -164,12 +164,13 @@ impl Fake {
         v.next_back().map_or("", |s| s)
     }
 
-    fn describe(&self) -> i32 {
+    fn describe(&self, flat: bool) -> i32 {
         self.misbehave();
         let by_url = self.script["pages"].as_object();
         let page = by_url
             .and_then(|p| p.iter().find(|(k, _)| self.url().contains(&**k)))
             .map(|(_, v)| v)
+            .or(self.script.get("list").filter(|_| flat))
             .or(self.script.get("info"));
         match page {
             Some(Value::String(e)) => {
@@ -236,7 +237,8 @@ impl Fake {
         for id in ids.iter().filter(|i| !gone(i)) {
             let video = self.text("id").unwrap_or("vid");
             say(format!("ID|{}|{video}", self.number("secs", 61)));
-            let name = PathBuf::from(format!("v.f{id}.mp4"));
+            let ext = self.script["ext"][id].as_str().unwrap_or("mp4");
+            let name = PathBuf::from(format!("v.f{id}.{ext}"));
             if let Err(c) = self.part(id, &name, fail) {
                 return c;
             }

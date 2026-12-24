@@ -11,7 +11,7 @@ writing, and the next start then damages the file. So the whole tree must end to
 ## Limits, on purpose
 - No DRM: formats with `has_drm` are dropped, nothing is worked around, and the add-on shows no
   button for protected media or on services that only have such media.
-- No live streams. One video at a time, never a playlist.
+- No live streams. A page is one video; its playlist only when asked for (`ProbeVideoList`).
 - No cookies or logins go to yt-dlp. Videos that need them give `SignIn`.
 
 ## Add-on -> host -> app
@@ -28,6 +28,21 @@ writing, and the next start then damages the file. So the whole tree must end to
 category, Start / Later / Cancel. "Looking for qualities..." with Cancel meanwhile. Plain words for each
 `VideoError`; `Outdated` offers the update. Options has the tool's state and an "Update" button.
 Undecided windows at exit: lost is acceptable, nothing was cancelled in the browser.
+
+## Playlists
+- `ProbeVideoList` asks yt-dlp once (`--flat-playlist --yes-playlist`), not for each video, so formats
+  and sizes are unknown. 500 videos at most, then `cut`. Lists in a list (a channel's tabs) are
+  followed one level. Left out: anything but http/https, live, private and deleted ones, repeats. A
+  page that is one video gives a list of one.
+- `AddVideoList`: all or none, in order. The wish (`VideoRec.wish`) stays on record until the first
+  run asks for the formats; then it is a video like any other. `UpTo(h)`: the best that is not higher,
+  else the lowest. A page without a picture gives its sound; "sound only" fails if there is no
+  sound on its own. The name gets its extension then too.
+- Start now = into the main queue, which is set going: as many at once as `max_active` allows. Others
+  that wait in that queue start too; stopped and failed ones do not. After a restart of the app the
+  rest waits until the queue is started, as in any queue.
+- An EyeDM from before this loads such an entry, takes the wish for a format that is gone, and looks
+  for the same height itself (1080p for "best").
 
 ## Engine
 - Programs: `yt-dlp.exe` from `tools\` beside EyeDM.exe only. `ffmpeg.exe`: `tools\`, then

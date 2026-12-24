@@ -1,5 +1,5 @@
 //! State shared between the manager, one download's coordinator and its connections.
-use crate::formats::{Choice, Direct};
+use crate::formats::{wish_label, Choice, Direct};
 use crate::http::{Browser, ProxyConf};
 use crate::limiter::Limiter;
 use crate::splitter::{Seg, Table};
@@ -325,7 +325,12 @@ impl Shared {
         let (downloaded, size) = c.amount();
         let choice = r.video.as_ref().and_then(|v| Choice::parse(&v.choice));
         DownloadInfo {
-            video: choice.map(|c| c.label()),
+            video: r
+                .video
+                .as_ref()
+                .and_then(|v| v.wish)
+                .map(wish_label)
+                .or(choice.map(|c| c.label())),
             live: false,
             id: self.id,
             url: c.page.as_ref().map_or(&r.url, |p| &p.url).clone(),

@@ -1108,6 +1108,279 @@ fn damaged_state_of_a_video() {
     v.r.complete(from, ids[3]);
 }
 
+// ---- playlists ----
+
+fn entry(n: usize, title: &str) -> VideoListEntry {
+    VideoListEntry {
+        url: format!("https://video.example/watch?v=SECRETID{n}"),
+        title: title.into(),
+        duration_secs: None,
+    }
+}
+
+impl Video {
+    fn list(&self) -> Result<VideoList, EngineError> {
+        let from = self.r.mark();
+        self.r.send(Command::ProbeVideoList {
+            req: RequestId(903),
+            page: self.page(),
+        });
+        self.r.wait(from, |e| match e {
+            Event::VideoListProbed { req, result } if req.0 == 903 => Some(result.clone()),
+            _ => None,
+        })
+    }
+    fn add_list(
+        &self,
+        entries: Vec<VideoListEntry>,
+        quality: VideoQuality,
+        start: StartMode,
+    ) -> Result<Vec<DownloadId>, EngineError> {
+        let from = self.r.mark();
+        self.r.send(Command::AddVideoList {
+            req: RequestId(904),
+            list: AddVideoList {
+                entries,
+                quality,
+                dir: self.r.out(),
+                category: Category::Video,
+                start,
+            },
+        });
+        self.r.wait(from, |e| match e {
+            Event::VideoListAdded { req, result } if req.0 == 904 => Some(result.clone()),
+            _ => None,
+        })
+    }
+}
+
+#[test]
+fn a_playlist_is_listed() {
+    let e = |n: u32, more: Value| {
+        let mut e = json!({"_type": "url", "ie_key": "Youtube", "duration": 60,
+            "title": format!("T{n}"), "url": format!("https://video.example/{n}#x")});
+        let o = e.as_object_mut().unwrap();
+        o.extend(more.as_object().unwrap().clone());
+        e
+    };
+    let v = Video::new(
+        json!({"list": {"_type": "playlist", "title": "My\nlist", "entries": [
+            e(1, json!({"title": "a\u{7}/../b"})),
+            e(2, json!({"title": null})),
+            e(3, json!({"url": "file:///etc/passwd"})),
+            e(4, json!({"live_status": "is_live"})),
+            e(5, json!({"title": "[Private video]"})),
+            e(6, json!({"url": "https://ann:pw@video.example/6"})),
+        ]}}),
+    );
+    let l = v.list().unwrap();
+    let got: Vec<_> = l.entries.iter().map(|e| (&*e.url, &*e.title)).collect();
+    assert_eq!(
+        got,
+        [
+            ("https://video.example/1", "a/../b"),
+            ("https://video.example/2", "video 2"),
+            ("https://video.example/6", "T6"),
+        ]
+    );
+    assert_eq!((&*l.title, l.cut), ("Mylist", false));
+    assert_eq!(l.suggested_dir, v.r.out().join("video"));
+    // The address only through stdin, and the later of two words counts.
+    let call = v.calls().pop().unwrap();
+    assert!(!call["args"].to_string().contains("SECRETID"));
+    assert!(v.config().contains(&PAGE.into()));
+    let args: Vec<String> = serde_json::from_value(call["args"].clone()).unwrap();
+    let at = |a: &str| args.iter().position(|x| x == a).unwrap();
+    assert!(at("--yes-playlist") > at("--no-playlist"));
+
+    let many: Vec<Value> = (0..501).map(|n| e(n, json!({}))).collect();
+    v.script(json!({"list": {"_type": "playlist", "entries": many}}));
+    let l = v.list().unwrap();
+    assert_eq!((l.entries.len(), l.cut), (500, true));
+
+    v.script(json!({"info": info()}));
+    let l = v.list().unwrap();
+    assert_eq!((l.entries.len(), &*l.entries[0].url), (1, PAGE));
+    v.script(json!({"list": {"_type": "playlist", "entries": []}}));
+    assert_eq!(v.list(), Err(failed(VideoError::Unsupported)));
+    v.script(json!({"list": "ERROR: [x] a: Private video. Sign in"}));
+    assert_eq!(v.list(), Err(failed(VideoError::SignIn)));
+
+    // Cancelled: no answer, and no process.
+    v.script(json!({"odd": "hang"}));
+    let (from, n) = (v.r.mark(), v.calls().len());
+    v.r.send(Command::ProbeVideoList {
+        req: RequestId(903),
+        page: v.page(),
+    });
+    v.r.until("the start", || v.calls().len() > n);
+    v.r.send(Command::CancelProbe(RequestId(903)));
+    v.r.until("the end", || v.nothing_runs());
+    let answer = |e: &Event| matches!(e, Event::VideoListProbed { .. }).then_some(());
+    let answer = v.r.wait_for(from, Duration::from_millis(300), answer);
+    assert_eq!(answer, None);
+}
+
+#[test]
+fn a_playlist_is_added_in_each_quality() {
+    let script = json!({"info": info(), "ext": {"140": "m4a"}});
+    let v = Video::new(script);
+    let old = json!({"title": "old", "formats": [formats()[0], formats()[1]]});
+    for (quality, before, after, name, parts) in [
+        (
+            VideoQuality::UpTo(1080),
+            "Up to 1080p",
+            "1080p MP4",
+            "Vol. 1.mp4",
+            &both()[..],
+        ),
+        (
+            VideoQuality::UpTo(144),
+            "Up to 144p",
+            "360p MP4",
+            "Vol. 1 (2).mp4",
+            &[("18", 300_000)],
+        ),
+        (
+            VideoQuality::Best,
+            "Best quality",
+            "2160p MP4",
+            "Vol. 1 (3).mp4",
+            &[("401", 300_000), ("140", 300_000)],
+        ),
+        (
+            VideoQuality::SoundOnly,
+            "Sound only",
+            "Sound only M4A",
+            "Vol. 1.m4a",
+            &[("140", 300_000)],
+        ),
+    ] {
+        let list = vec![entry(1, "Vol. 1")];
+        let id = v.add_list(list, quality, StartMode::Later).unwrap()[0];
+        let d = v.r.info(id);
+        assert_eq!(d.video.as_deref(), Some(before));
+        assert_eq!((d.status, d.size), (Status::Stopped, None));
+        // Over a restart too.
+        v.r.close();
+        assert!(!v.state(id).contains("SECRETID"));
+        v.r.open();
+        assert_eq!(v.r.info(id).video.as_deref(), Some(before));
+        let from = v.r.mark();
+        v.r.send(Command::Resume(vec![id]));
+        v.r.complete(from, id);
+        let d = v.r.info(id);
+        assert_eq!(d.video.as_deref(), Some(after));
+        assert_eq!(d.file_name, name);
+        v.check(name, parts);
+    }
+    // Lower than all, and what has only lower ones.
+    v.script(json!({"info": old}));
+    let from = v.r.mark();
+    let ids = v.add_list(
+        vec![entry(1, "old")],
+        VideoQuality::UpTo(2160),
+        StartMode::Now,
+    );
+    v.r.complete(from, ids.unwrap()[0]);
+    v.check("old.mp4", &[("18", 300_000)]);
+}
+
+#[test]
+fn a_playlist_takes_turns() {
+    let v = Video::new(json!({"info": info(), "rate": 600_000}));
+    // Stopped in the main queue before: that is not started along with them.
+    let mut i = v.item("1|0|360@0|mp4|18");
+    i.start = StartMode::Queue(QueueId(0));
+    let other = v.try_add(i).unwrap();
+    v.r.stop(other);
+
+    let titles = ["a/b", "CON", "same", "same", "\u{202e}x", "y", "z"];
+    let entries = titles.iter().enumerate().map(|(n, t)| entry(n, t));
+    let from = v.r.mark();
+    let ids = v
+        .add_list(entries.collect(), VideoQuality::UpTo(360), StartMode::Now)
+        .unwrap();
+    assert!(ids.windows(2).all(|w| w[0] < w[1]));
+    let most = std::cell::Cell::new(0);
+    v.r.until("all complete", || {
+        let runs = |id: &&DownloadId| {
+            let s = v.r.status(**id);
+            !matches!(s, Status::Queued | Status::Complete)
+        };
+        most.set(most.get().max(ids.iter().filter(runs).count()));
+        ids.iter().all(|id| v.r.status(*id) == Status::Complete)
+    });
+    assert!((2..=4).contains(&most.get()), "{most:?}");
+    // In their order.
+    let started = |id: DownloadId| {
+        let events = v.r.events.borrow();
+        let at = events[from..].iter().position(
+            |e| matches!(e, Event::Changed(i) if i.id == id && i.status == Status::Connecting),
+        );
+        at.unwrap()
+    };
+    v.r.mark();
+    assert!(started(ids[0]) < started(ids[5]));
+    let mut want = [
+        "_CON.mp4",
+        "a_b.mp4",
+        "same (2).mp4",
+        "same.mp4",
+        "x.mp4",
+        "y.mp4",
+        "z.mp4",
+    ];
+    want.sort();
+    assert_eq!(v.r.listing(), want);
+    assert_eq!(v.r.status(other), Status::Stopped);
+}
+
+#[test]
+fn a_playlist_is_added_as_a_whole_or_not_at_all() {
+    let v = Video::new(json!({}));
+    let add = |l: Vec<VideoListEntry>, start| v.add_list(l, VideoQuality::Best, start);
+    let mut bad = entry(2, "b");
+    bad.url = "file:///etc/passwd".into();
+    let good = entry(1, "a");
+    assert!(add(vec![], StartMode::Later).is_err());
+    assert!(add(vec![good.clone(), bad], StartMode::Later).is_err());
+    assert!(add(vec![good.clone(); 501], StartMode::Later).is_err());
+    let nowhere = StartMode::Queue(QueueId(77));
+    assert_eq!(add(vec![good.clone()], nowhere), Err(EngineError::NotFound));
+    // The third cannot be written.
+    let third = v.folder(DownloadId(3));
+    fs::write(&third, "in the way").unwrap();
+    assert!(add(vec![good.clone(); 4], StartMode::Later).is_err());
+    fs::remove_file(&third).unwrap();
+    assert_eq!(v.r.api().initial_state().downloads.len(), 0);
+    let folders = fs::read_dir(v.r.data().join("downloads")).unwrap();
+    assert_eq!(folders.count(), 0);
+
+    let t0 = Instant::now();
+    let all: Vec<_> = (0..500).map(|n| entry(n, &format!("t{n}"))).collect();
+    let ids = add(all, StartMode::Later).unwrap();
+    println!("500 in {:?}", t0.elapsed());
+    assert_eq!(v.r.info(ids[499]).file_name, "t499");
+    v.r.close();
+    v.r.open();
+    assert_eq!(v.r.api().initial_state().downloads.len(), 500);
+}
+
+#[test]
+fn a_wish_that_cannot_be_met() {
+    let v = Video::new(json!({"info": {"title": "x", "formats": [formats()[1]]}}));
+    let add = |q| {
+        let from = v.r.mark();
+        let ids = v.add_list(vec![entry(1, "x")], q, StartMode::Now);
+        v.r.failed(from, ids.unwrap()[0])
+    };
+    let e = add(VideoQuality::SoundOnly);
+    assert!(matches!(e, EngineError::Video(VideoError::Failed(_))));
+    v.script(json!({"info": "ERROR: [x] a: Private video. Sign in"}));
+    assert_eq!(add(VideoQuality::Best), failed(VideoError::SignIn));
+}
+
 // ---- crash ----
 
 const VAR: &str = "EYEDM_VIDEO_CHILD";

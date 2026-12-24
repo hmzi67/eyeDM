@@ -33,6 +33,7 @@ enum Msg {
     Ended(u64, u64, Outcome),
     Probed(RequestId, u64, Result<ProbeInfo, EngineError>),
     VideoProbed(RequestId, u64, Result<VideoInfo, EngineError>),
+    VideoListProbed(RequestId, u64, Result<VideoList, EngineError>),
     ToolUpdated(RequestId, Result<String, EngineError>),
     Shutdown,
 }
@@ -502,6 +503,12 @@ impl Manager {
                 if self.probes.get(&req).is_some_and(|p| p.no == no) {
                     self.probes.remove(&req);
                     self.view.emit(Event::VideoProbed { req, result });
+                }
+            }
+            Msg::VideoListProbed(req, no, result) => {
+                if self.probes.get(&req).is_some_and(|p| p.no == no) {
+                    self.probes.remove(&req);
+                    self.view.emit(Event::VideoListProbed { req, result });
                 }
             }
             Msg::ToolUpdated(req, result) => {
@@ -1015,14 +1022,20 @@ impl Manager {
     fn command(&mut self, c: Command) {
         match c {
             Command::ProbeVideo { req, page } => self.probe_video(req, page),
-            Command::ProbeVideoList { req, .. } => self.view.emit(Event::VideoListProbed {
-                req,
-                result: Err(EngineError::InvalidState),
-            }),
-            Command::AddVideoList { req, .. } => self.view.emit(Event::VideoListAdded {
-                req,
-                result: Err(EngineError::InvalidState),
-            }),
+            Command::ProbeVideoList { req, page } => self.probe_video_list(req, page),
+            Command::AddVideoList { req, list } => {
+                let now = list.start == StartMode::Now;
+                let result = self.add_video_list(list);
+                let ok = result.is_ok();
+                self.view.emit(Event::VideoListAdded { req, result });
+                if now && ok {
+                    // Not `start_queue`: what was stopped there or has failed stays so.
+                    if let Some(q) = self.queues.get_mut(&0) {
+                        q.info.running = true;
+                    }
+                    self.queues_changed();
+                }
+            }
             Command::ReadPage { req, .. } => self.view.emit(Event::PageRead {
                 req,
                 result: Err(EngineError::InvalidState),
@@ -1343,42 +1356,63 @@ impl Manager {
         Ok(())
     }
 
+    /// Asks yt-dlp about a page; `answer` makes the message for what `ask` finds out.
+    fn ask_about<T: 'static>(
+        &mut self,
+        req: RequestId,
+        page: VideoPage,
+        ask: impl FnOnce(&Env, VideoPage, &Work, &AtomicBool) -> Result<T, EngineError> + Send + 'static,
+        answer: fn(RequestId, u64, Result<T, EngineError>) -> Msg,
+    ) -> Result<(), EngineError> {
+        let page = check_page(page)?;
+        if self.updating.is_some() {
+            return Err(EngineError::InvalidState);
+        }
+        self.counter += 1;
+        let no = self.counter;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (env, tx, c) = (self.env.clone(), self.tx.clone(), cancel.clone());
+        let dir = helper_dir(&self.root).join(no.to_string());
+        self.help(move || {
+            let r = catch_unwind(AssertUnwindSafe(|| ask(&env, page, &Work(&dir), &c)))
+                .unwrap_or_else(|_| Err(EngineError::Io("internal error".into())));
+            let _ = store::remove_dir(&dir);
+            let _ = tx.send(answer(req, no, r));
+        })?;
+        let p = Probe {
+            no,
+            cancel,
+            video: true,
+        };
+        if let Some(old) = self.probes.insert(req, p) {
+            old.cancel.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+
     fn probe_video(&mut self, req: RequestId, page: VideoPage) {
-        let r = check_page(page).and_then(|page| {
-            if self.updating.is_some() {
-                return Err(EngineError::InvalidState);
-            }
-            self.counter += 1;
-            let no = self.counter;
-            let cancel = Arc::new(AtomicBool::new(false));
-            let (env, tx, c) = (self.env.clone(), self.tx.clone(), cancel.clone());
-            let dir = helper_dir(&self.root).join(no.to_string());
-            self.help(move || {
-                let go = || {
-                    let r = ytdlp::probe(&env, &page, &Work(&dir), &c);
-                    r.and_then(|(v, source)| describe(&env, page, v, source))
-                };
-                let r = catch_unwind(AssertUnwindSafe(go))
-                    .unwrap_or_else(|_| Err(EngineError::Io("internal error".into())));
-                let _ = store::remove_dir(&dir);
-                let _ = tx.send(Msg::VideoProbed(req, no, r));
-            })?;
-            Ok(Probe {
-                no,
-                cancel,
-                video: true,
-            })
-        });
-        match r {
-            Ok(p) => {
-                if let Some(old) = self.probes.insert(req, p) {
-                    old.cancel.store(true, Ordering::Release);
-                }
-            }
-            Err(e) => self.view.emit(Event::VideoProbed {
+        let ask = |env: &Env, page: VideoPage, work: &Work, cancel: &AtomicBool| {
+            let (v, source) = ytdlp::probe(env, &page, work, cancel)?;
+            describe(env, page, v, source)
+        };
+        if let Err(e) = self.ask_about(req, page, ask, Msg::VideoProbed) {
+            self.view.emit(Event::VideoProbed {
                 req,
                 result: Err(e),
-            }),
+            });
+        }
+    }
+
+    fn probe_video_list(&mut self, req: RequestId, page: VideoPage) {
+        let ask = |env: &Env, page: VideoPage, work: &Work, cancel: &AtomicBool| {
+            let l = ytdlp::list(env, &page, work, cancel)?;
+            Ok(describe_list(env, page, l))
+        };
+        if let Err(e) = self.ask_about(req, page, ask, Msg::VideoListProbed) {
+            self.view.emit(Event::VideoListProbed {
+                req,
+                result: Err(e),
+            });
         }
     }
 
@@ -1449,29 +1483,58 @@ impl Manager {
         let name = filename::sanitize(&a.file_name).unwrap_or_else(|| "video".into());
         let name = filename::with_ext(&name, &format!(".{}", choice.ext));
         let mut rec = self.new_record(&a.dir, name, a.on_existing, a.start)?;
-        // The whole address only in the sealed part.
-        let mut url = http::parse_url(&page.url)?.0;
-        url.set_path("");
-        url.set_query(None);
-        rec.url = url.to_string();
         rec.category = a.category;
         rec.description = clean_text(&a.description);
-        rec.video = Some(VideoRec {
-            page: seal_page(&page)?,
-            choice: choice.key(),
-            expected: a.choice.size,
-            bytes: 0,
-            size: a.choice.size,
-            totals: BTreeMap::new(),
-            counts: BTreeMap::new(),
-            identity: None,
-            trail: BTreeMap::new(),
-            flushed: BTreeMap::new(),
-            parts: None,
-            ready: None,
-            direct: self.env.direct(&page, &choice).is_some(),
-        });
+        let direct = self.env.direct(&page, &choice).is_some();
+        let v = set_video(&mut rec, &page, &choice)?;
+        (v.expected, v.size, v.direct) = (a.choice.size, a.choice.size, direct);
         self.insert(rec)
+    }
+
+    /// All of them or none, in their order. To be started now, they go to the main queue, which
+    /// runs a few at a time and keeps the rest over a restart.
+    fn add_video_list(&mut self, l: AddVideoList) -> Result<Vec<DownloadId>, EngineError> {
+        if !(1..=formats::MAX_LIST).contains(&l.entries.len()) {
+            return Err(EngineError::InvalidInput("list of videos".into()));
+        }
+        let page = |e: VideoListEntry| {
+            check_page(VideoPage {
+                url: e.url,
+                title: Some(e.title),
+                ..Default::default()
+            })
+        };
+        let pages: Vec<VideoPage> = l.entries.into_iter().map(page).collect::<Result<_, _>>()?;
+        let start = match l.start {
+            StartMode::Now => StartMode::Queue(QueueId(0)),
+            s => s,
+        };
+        let choice = formats::placeholder(l.quality);
+        let mut ids = vec![];
+        for page in pages {
+            // Without an extension until the format is known.
+            let name = file_stem(page.title.as_deref().unwrap_or("video"));
+            let r = self
+                .new_record(&l.dir, name, OnExisting::AutoRename, start)
+                .and_then(|mut rec| {
+                    rec.category = l.category;
+                    set_video(&mut rec, &page, &choice)?.wish = Some(l.quality);
+                    self.insert(rec)
+                });
+            match r {
+                Ok(id) => ids.push(id),
+                Err(e) => {
+                    // Nobody has heard of the others yet.
+                    for i in ids.iter().filter_map(|id| self.items.remove(id)) {
+                        lock(&self.view.live).remove(&i.shared.id);
+                        let _ = store::delete_download(&i.shared.folder);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        ids.iter().for_each(|id| self.changed(*id));
+        Ok(ids.into_iter().map(DownloadId).collect())
     }
 
     /// Checks folder, name and queue. Address and the rest are for the caller to fill in.
@@ -1700,6 +1763,59 @@ fn title_text(s: &str) -> String {
     s.trim().chars().take(MAX_TITLE).collect()
 }
 
+/// A file name without its extension. Not a path, whatever it looks like.
+fn file_stem(title: &str) -> String {
+    filename::sanitize(&title.replace(['/', '\\'], "_")).unwrap_or_else(|| "video".into())
+}
+
+/// Makes it the record of a new video. The whole address is only in the sealed part.
+fn set_video<'a>(
+    rec: &'a mut Record,
+    page: &VideoPage,
+    choice: &Choice,
+) -> Result<&'a mut VideoRec, EngineError> {
+    let mut url = http::parse_url(&page.url)?.0;
+    url.set_path("");
+    url.set_query(None);
+    rec.url = url.to_string();
+    Ok(rec.video.insert(VideoRec {
+        page: seal_page(page)?,
+        choice: choice.key(),
+        expected: None,
+        bytes: 0,
+        size: None,
+        totals: BTreeMap::new(),
+        counts: BTreeMap::new(),
+        identity: None,
+        trail: BTreeMap::new(),
+        flushed: BTreeMap::new(),
+        parts: None,
+        ready: None,
+        direct: false,
+        wish: None,
+    }))
+}
+
+/// What the interface shows about a playlist.
+fn describe_list(env: &Env, page: VideoPage, l: formats::List) -> VideoList {
+    let title = [l.title, page.title].into_iter().flatten();
+    let title = title.map(|t| title_text(&t)).find(|t| !t.is_empty());
+    let mut entries = l.entries;
+    for (n, e) in (1..).zip(&mut entries) {
+        e.title = title_text(&e.title);
+        if e.title.is_empty() {
+            e.title = format!("video {n}");
+        }
+    }
+    let (_, suggested_dir) = settings::categorize(&env.settings(), "video.mp4");
+    VideoList {
+        title: title.unwrap_or_else(|| "videos".into()),
+        entries,
+        cut: l.cut,
+        suggested_dir,
+    }
+}
+
 /// What the interface shows about a video.
 fn describe(
     env: &Env,
@@ -1715,9 +1831,7 @@ fn describe(
         .map(|t| title_text(&t))
         .find(|t| !t.is_empty())
         .unwrap_or_else(|| "video".into());
-    // Not a path, whatever it looks like.
-    let stem = filename::sanitize(&title.replace(['/', '\\'], "_"));
-    let stem = stem.unwrap_or_else(|| "video".into());
+    let stem = file_stem(&title);
     let name = |ext: &str| {
         filename::sanitize(&format!("{stem}.{ext}")).unwrap_or_else(|| format!("video.{ext}"))
     };
