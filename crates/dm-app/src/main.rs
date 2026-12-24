@@ -82,6 +82,7 @@ fn main() -> ExitCode {
             dm_engine::EngineConfig {
                 data_dir: dir.clone(),
                 video: dm_engine::VideoTools::default(),
+                aria2c: None,
             },
             waker,
         ) {

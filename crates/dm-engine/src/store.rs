@@ -43,6 +43,51 @@ pub fn remove_dir(p: &Path) -> io::Result<()> {
     }
 }
 
+/// All files in it, or the file itself, with their sizes. Links are not followed.
+pub fn files_in(p: &Path) -> io::Result<Vec<(PathBuf, u64)>> {
+    let (mut out, mut left) = (vec![], vec![p.to_path_buf()]);
+    while let Some(p) = left.pop() {
+        let m = fs::symlink_metadata(&p)?;
+        if m.is_dir() {
+            for e in fs::read_dir(&p)? {
+                left.push(e?.path());
+            }
+        } else if m.is_file() {
+            out.push((p, m.len()));
+        }
+    }
+    Ok(out)
+}
+
+pub fn size_of(p: &Path) -> io::Result<u64> {
+    Ok(files_in(p)?.iter().map(|(_, n)| n).sum())
+}
+
+/// Removes a file or folder that only we can have made.
+pub fn remove_part(p: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => remove_dir(p),
+        _ => remove_if_there(p),
+    }
+}
+
+/// A folder can be moved on Windows only when nobody has a file in it open, and virus scanners
+/// look at new files.
+pub fn move_patiently(from: &Path, to: &Path) -> io::Result<()> {
+    let t0 = std::time::Instant::now();
+    loop {
+        match winfs::move_no_replace(from, to) {
+            Err(e)
+                if (winfs::is_busy(&e) || winfs::is_denied(&e))
+                    && t0.elapsed() < Duration::from_secs(10) =>
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// Is there room for `left` more bytes in the folder `work`, and then for the whole file of `size`
 /// bytes in `dest`? `twice` is what is on both sides for a while when they share a drive.
 /// Where the system does not tell, there is.
@@ -245,6 +290,26 @@ impl VideoRec {
     }
 }
 
+/// Only for torrents; see `torrent.rs`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TorrentRec {
+    /// The files the user wants, by aria2c's numbers. None = all.
+    pub files: Option<Vec<u32>>,
+    /// Of these files.
+    pub expected: u64,
+    #[serde(default)]
+    pub bytes: u64,
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub ready: Option<Ready>,
+}
+impl TorrentRec {
+    pub fn reset(&mut self) {
+        (self.bytes, self.size, self.ready) = (0, Some(self.expected), None);
+    }
+}
+
 /// "v.mp4" or "v.f137.mp4": a film in a video's own folder.
 pub fn good_file(n: &str) -> bool {
     let Some((v, ext)) = n.rsplit_once('.') else {
@@ -302,6 +367,8 @@ pub struct Record {
     pub finished: Option<PathBuf>,
     #[serde(default)]
     pub video: Option<VideoRec>,
+    #[serde(default)]
+    pub torrent: Option<TorrentRec>,
 }
 
 impl Record {
@@ -312,7 +379,10 @@ impl Record {
     }
 
     pub fn ready(&self) -> Option<&Ready> {
-        self.video.as_ref()?.ready.as_ref()
+        match &self.torrent {
+            Some(t) => t.ready.as_ref(),
+            None => self.video.as_ref()?.ready.as_ref(),
+        }
     }
 
     pub fn take_table(&mut self, t: &Table) {
@@ -341,7 +411,10 @@ impl Record {
         };
         self.schema == SCHEMA
             && self.id == id
-            && crate::http::parse_url(&self.url).is_ok()
+            && match self.torrent {
+                Some(_) => crate::metainfo::is_address(&self.url),
+                None => crate::http::parse_url(&self.url).is_ok(),
+            }
             && self.dir.is_absolute()
             && crate::filename::join(&self.dir, &self.file_name).is_some()
             && self.max_connections.is_none_or(|n| (1..=32).contains(&n))
@@ -422,6 +495,10 @@ pub fn load_download(dir: &Path, id: u64) -> Result<(Record, Table), EngineError
         Loaded::Corrupt => return Err(EngineError::StateCorrupt),
     };
     let complete = rec.status == Status::Complete && rec.finished.is_some();
+    if rec.torrent.is_some() {
+        rec.segs.clear();
+        return Ok((rec, Table::new(None)));
+    }
     if rec.video.is_some() {
         // Its files are looked at when it starts again. Only this one is of no use to anybody,
         // and it can be large. Not fatal: that start removes it too.
@@ -505,8 +582,17 @@ pub fn delete_download(dir: &Path) -> io::Result<()> {
     }
     prune_segments(dir, &|_| false)?;
     remove_dir(&crate::video::folder(dir))?;
+    remove_dir(&crate::torrent::folder(dir))?;
     // The state goes last, so an interrupted delete can be repeated.
-    for n in ["state.new", "state.bak", "state.json"] {
+    for n in [
+        crate::torrent::META,
+        "files.new",
+        "files.bak",
+        "files.json",
+        "state.new",
+        "state.bak",
+        "state.json",
+    ] {
         remove_if_there(&dir.join(n))?;
     }
     patient(|| fs::remove_dir(dir))
@@ -591,6 +677,7 @@ pub mod tests {
             assembly: None,
             finished: None,
             video: None,
+            torrent: None,
         };
         let mut t = Table::new(Some(100_000));
         t.split();

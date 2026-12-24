@@ -24,6 +24,7 @@ fn child_process() {
     let cfg = dm_engine::EngineConfig {
         data_dir: root.join("data"),
         video: Default::default(),
+        aria2c: None,
     };
     let e = dm_engine::start(cfg, Arc::new(|| {})).unwrap();
     e.send(Command::SetSettings(test_settings(&root.join("out"))))

@@ -6,7 +6,9 @@ use crate::state::{proxy_key, seal_page, site_key, Env, Shared, Trial};
 use crate::store::{self, *};
 use crate::util::{disk_err, lock, now_ms};
 use crate::ytdlp::{self, Work};
-use crate::{dpapi, filename, http, links, probe, queue, settings, winfs, VideoTools};
+use crate::{
+    dpapi, filename, http, links, metainfo, probe, queue, settings, torrent, winfs, VideoTools,
+};
 use dm_api::browser::{header_ok, MAX_COOKIES, MAX_COOKIE_HEADER, MAX_TITLE, MAX_USER_AGENT};
 use dm_api::*;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -37,6 +39,7 @@ enum Msg {
     PageRead(RequestId, u64, Result<PageLinks, EngineError>),
     VideoProbed(RequestId, u64, Result<VideoInfo, EngineError>),
     VideoListProbed(RequestId, u64, Result<VideoList, EngineError>),
+    TorrentProbed(RequestId, u64, Result<TorrentInfo, EngineError>),
     ToolUpdated(RequestId, Result<String, EngineError>),
     Shutdown,
 }
@@ -236,6 +239,9 @@ impl Item {
     fn is_video(&self) -> bool {
         lock(&self.shared.core).rec.video.is_some()
     }
+    fn is_torrent(&self) -> bool {
+        lock(&self.shared.core).rec.torrent.is_some()
+    }
     fn queue(&self) -> Option<u32> {
         lock(&self.shared.core).rec.queue
     }
@@ -296,6 +302,7 @@ fn lock_file(p: &Path) -> Result<File, Option<std::io::Error>> {
 pub fn start(
     root: PathBuf,
     video: VideoTools,
+    aria2c: Option<PathBuf>,
     waker: Waker,
 ) -> Result<Arc<dyn EngineApi>, EngineError> {
     let root = std::path::absolute(&root).map_err(|e| disk_err(&e))?;
@@ -409,7 +416,7 @@ pub fn start(
         }
     }
 
-    let env = Arc::new(Env::new(conf, secrets, video));
+    let env = Arc::new(Env::new(conf, secrets, video, aria2c, root.join("dht.dat")));
     let view = Arc::new(View {
         events: Mutex::new(early.into()),
         waker,
@@ -549,6 +556,12 @@ impl Manager {
                 if self.probes.get(&req).is_some_and(|p| p.no == no) {
                     self.probes.remove(&req);
                     self.view.emit(Event::VideoListProbed { req, result });
+                }
+            }
+            Msg::TorrentProbed(req, no, result) => {
+                if self.probes.get(&req).is_some_and(|p| p.no == no) {
+                    self.probes.remove(&req);
+                    self.view.emit(Event::TorrentProbed { req, result });
                 }
             }
             Msg::ToolUpdated(req, result) => {
@@ -846,7 +859,11 @@ impl Manager {
 
     fn refresh(&mut self, id: u64, r: RequestSpec) -> Result<(), EngineError> {
         let i = self.items.get_mut(&id).ok_or(EngineError::NotFound)?;
-        if i.status() == Status::Complete || i.is_video() || matches!(i.after, After::Delete(_)) {
+        if i.status() == Status::Complete
+            || i.is_video()
+            || i.is_torrent()
+            || matches!(i.after, After::Delete(_))
+        {
             return Err(EngineError::InvalidState);
         }
         let ask = check_request(&r)?;
@@ -926,8 +943,14 @@ impl Manager {
                     .filter(|_| files == DeleteFiles::TempAndFinished),
             )
         };
-        for p in part.into_iter().chain(finished) {
-            if let Err(e) = remove_if_there(&p) {
+        let torrent = i.is_torrent();
+        let finished = finished.map(|p| match torrent {
+            true => torrent::delete_finished(&p, &i.shared.folder),
+            false => remove_if_there(&p),
+        });
+        let part = part.map(|p| store::remove_part(&p));
+        for r in part.into_iter().chain(finished) {
+            if let Err(e) = r {
                 // Keep the entry, so the user can try again.
                 return self.fail(Some(DownloadId(id)), disk_err(&e));
             }
@@ -1089,6 +1112,12 @@ impl Manager {
             Command::AddVideo { req, item } => {
                 let start = item.start;
                 let r = self.add_video(item);
+                self.added(req, start, r);
+            }
+            Command::ProbeTorrent { req, source } => self.probe_torrent(req, source),
+            Command::AddTorrent { req, item } => {
+                let start = item.start;
+                let r = self.add_torrent(item);
                 self.added(req, start, r);
             }
             Command::Probe { req, request } => self.probe(req, request),
@@ -1469,6 +1498,74 @@ impl Manager {
         }
     }
 
+    fn probe_torrent(&mut self, req: RequestId, source: TorrentSource) {
+        self.counter += 1;
+        let no = self.counter;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (env, tx, c) = (self.env.clone(), self.tx.clone(), cancel.clone());
+        let dir = helper_dir(&self.root).join(no.to_string());
+        let started = self.help(move || {
+            let go = || torrent::probe(&env, source, &dir, &c);
+            let r = catch_unwind(AssertUnwindSafe(go))
+                .unwrap_or_else(|_| Err(EngineError::Io("internal error".into())));
+            let _ = store::remove_dir(&dir);
+            let _ = tx.send(Msg::TorrentProbed(req, no, r));
+        });
+        if let Err(e) = started {
+            let result = Err(e);
+            return self.view.emit(Event::TorrentProbed { req, result });
+        }
+        let p = Probe {
+            no,
+            cancel,
+            video: false,
+        };
+        if let Some(old) = self.probes.insert(req, p) {
+            old.cancel.store(true, Ordering::Release);
+        }
+    }
+
+    fn add_torrent(&mut self, a: AddTorrent) -> Result<u64, EngineError> {
+        let m = metainfo::read(&a.data)?;
+        let wanted: Vec<&TorrentFile> = m
+            .files
+            .iter()
+            .filter(|f| a.files.contains(&f.number))
+            .collect();
+        if wanted.is_empty() {
+            return Err(EngineError::InvalidInput("files of the torrent".into()));
+        }
+        let expected = wanted.iter().map(|f| f.size).sum();
+        let files = (wanted.len() < m.count).then(|| wanted.iter().map(|f| f.number).collect());
+        let name = filename::sanitize(&a.file_name).unwrap_or_else(|| torrent::file_name(&m));
+        // A folder with something in it is never replaced.
+        let mut rec = self.new_record(&a.dir, name, OnExisting::AutoRename, a.start)?;
+        rec.url = metainfo::address(&m.hash);
+        rec.category = a.category;
+        rec.description = clean_text(&a.description);
+        rec.torrent = Some(store::TorrentRec {
+            files,
+            expected,
+            bytes: 0,
+            size: Some(expected),
+            ready: None,
+        });
+        let id = self.insert(rec)?;
+        let folder = self.root.join("downloads").join(id.to_string());
+        let write = || -> std::io::Result<()> {
+            let mut f = File::create_new(folder.join(torrent::META))?;
+            std::io::Write::write_all(&mut f, &a.data)?;
+            winfs::sync(&f)
+        };
+        if let Err(e) = write() {
+            self.items.remove(&id);
+            lock(&self.view.live).remove(&DownloadId(id));
+            let _ = store::delete_download(&folder);
+            return Err(disk_err(&e));
+        }
+        Ok(id)
+    }
+
     /// Only while nothing uses yt-dlp.
     fn update_tool(&mut self, req: RequestId) {
         self.helpers.retain(|h| !h.is_finished());
@@ -1678,6 +1775,7 @@ impl Manager {
             assembly: None,
             finished: None,
             video: None,
+            torrent: None,
         })
     }
 

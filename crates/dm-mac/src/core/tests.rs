@@ -188,6 +188,7 @@ fn undecided_downloads_are_kept_when_the_app_closes() {
     let c = dm_engine::EngineConfig {
         data_dir: r.dir.join("data"),
         video: Default::default(),
+        aria2c: None,
     };
     let e = dm_engine::start(c, Arc::new(|| {})).unwrap();
     let mut d = e.initial_state().downloads;

@@ -67,6 +67,7 @@ pub struct Rig {
     /// Everything reported so far.
     pub events: RefCell<Vec<Event>>,
     pub video: RefCell<dm_engine::VideoTools>,
+    pub aria2c: RefCell<Option<PathBuf>>,
     req: Cell<u64>,
 }
 
@@ -78,6 +79,7 @@ impl Rig {
             engine: RefCell::new(None),
             events: RefCell::new(vec![]),
             video: Default::default(),
+            aria2c: Default::default(),
             req: Cell::new(1),
         };
         std::fs::create_dir(r.out()).unwrap();
@@ -97,6 +99,7 @@ impl Rig {
             let cfg = dm_engine::EngineConfig {
                 data_dir: self.data(),
                 video: self.video.borrow().clone(),
+                aria2c: self.aria2c.borrow().clone(),
             };
             match dm_engine::start(cfg, Arc::new(|| {})) {
                 // A program that another test starts just now holds our files for a moment.

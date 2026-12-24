@@ -187,6 +187,7 @@ fn saved_ones_can_be_resumed() {
     let cfg = dm_engine::EngineConfig {
         data_dir: r.data(),
         video: Default::default(),
+        aria2c: None,
     };
     let e = dm_engine::start(cfg, Arc::new(|| {})).unwrap();
     let d = e.initial_state().downloads;

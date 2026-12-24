@@ -838,6 +838,7 @@ impl Core {
         let cfg = dm_engine::EngineConfig {
             data_dir: data_dir.clone(),
             video,
+            aria2c: None,
         };
         let engine = dm_engine::start(cfg, wake.clone()).map_err(|e| say(&e))?;
         let mut s = engine.initial_state();

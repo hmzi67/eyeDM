@@ -113,14 +113,14 @@ struct Run<'a> {
 
 /// The speed limit of a process, and what it was made of.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Limit {
+pub struct Limit {
     own: Option<u64>,
     common: Option<u64>,
     /// Bytes per second.
-    now: Option<u64>,
+    pub now: Option<u64>,
 }
 impl Limit {
-    fn new(own: Option<u64>, common: Option<u64>, running: usize) -> Limit {
+    pub fn new(own: Option<u64>, common: Option<u64>, running: usize) -> Limit {
         let share = common.map(|n| n / running.max(1) as u64);
         let least = [share, own].into_iter().flatten().min();
         Limit {
@@ -130,7 +130,7 @@ impl Limit {
         }
     }
     /// How long `new` must last before it is worth a new process, which costs some seconds.
-    fn patience(&self, new: &Limit, life: Duration) -> Option<Duration> {
+    pub fn patience(&self, new: &Limit, life: Duration) -> Option<Duration> {
         if new.now == self.now {
             return None;
         }

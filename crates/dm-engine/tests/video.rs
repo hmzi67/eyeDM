@@ -1431,6 +1431,7 @@ fn child_process() {
             ffmpeg: Some(tools.join(FFMPEG)),
             node: Some(tools.join("none.exe")),
         },
+        aria2c: None,
     };
     let e = dm_engine::start(cfg, std::sync::Arc::new(|| {})).unwrap();
     let id = e.initial_state().downloads[0].id;

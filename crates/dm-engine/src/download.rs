@@ -79,8 +79,15 @@ pub fn start(
         .name(format!("download-{}", shared.id.0))
         .spawn(move || {
             env.running.fetch_add(1, Ordering::Relaxed);
-            if lock(&shared.core).rec.video.is_some() {
-                let go = || crate::video::run(&shared, &env, &stop, &report);
+            let (video, torrent) = {
+                let r = &lock(&shared.core).rec;
+                (r.video.is_some(), r.torrent.is_some())
+            };
+            if video || torrent {
+                let go = || match torrent {
+                    true => crate::torrent::run(&shared, &env, &stop, &report),
+                    false => crate::video::run(&shared, &env, &stop, &report),
+                };
                 let out = catch_unwind(AssertUnwindSafe(go))
                     .unwrap_or_else(|_| Outcome::Failed(EngineError::Io("internal error".into())));
                 env.running.fetch_sub(1, Ordering::Relaxed);
@@ -620,6 +627,9 @@ pub fn reset(s: &Shared) -> Result<(), EngineError> {
         if let Some(v) = &mut c.rec.video {
             v.reset();
         }
+        if let Some(t) = &mut c.rec.torrent {
+            t.reset();
+        }
         c.rec.assembly.take().map(|a| a.part)
     };
     // The state first: a crash in between leaves stray files, not wrong data.
@@ -630,9 +640,11 @@ pub fn reset(s: &Shared) -> Result<(), EngineError> {
     }
     s.save()?;
     prune_segments(&s.folder, &|_| false).map_err(|e| disk_err(&e))?;
-    crate::store::remove_dir(&crate::video::folder(&s.folder)).map_err(|e| disk_err(&e))?;
+    for d in [crate::video::folder, crate::torrent::folder] {
+        crate::store::remove_dir(&d(&s.folder)).map_err(|e| disk_err(&e))?;
+    }
     if let Some(p) = part {
-        remove_if_there(&p).map_err(|e| disk_err(&e))?;
+        crate::store::remove_part(&p).map_err(|e| disk_err(&e))?;
     }
     Ok(())
 }

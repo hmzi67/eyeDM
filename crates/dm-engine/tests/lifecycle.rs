@@ -546,6 +546,7 @@ fn one_engine_per_folder_and_quiet_shutdown() {
         let cfg = dm_engine::EngineConfig {
             data_dir: r.data(),
             video: Default::default(),
+            aria2c: None,
         };
         dm_engine::start(cfg, Arc::new(|| {}))
     };
@@ -570,6 +571,7 @@ fn waker_fires_once_per_batch() {
     let cfg = dm_engine::EngineConfig {
         data_dir: dir.path().join("data"),
         video: Default::default(),
+        aria2c: None,
     };
     let e = dm_engine::start(
         cfg,

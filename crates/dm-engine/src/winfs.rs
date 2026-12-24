@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::SYSTEMTIME;
 use windows_sys::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetFileInformationByHandle, GetVolumePathNameW, MoveFileExW,
-    BY_HANDLE_FILE_INFORMATION, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, MOVEFILE_REPLACE_EXISTING,
+    MOVEFILE_WRITE_THROUGH,
 };
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -92,7 +93,10 @@ pub fn boot_id(_dir: &Path) -> Option<String> {
 pub type FileId = (u32, u64);
 
 pub fn file_id(p: &Path) -> io::Result<FileId> {
-    let f = std::fs::File::open(p)?;
+    let mut o = std::fs::OpenOptions::new();
+    // Also folders.
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, FILE_FLAG_BACKUP_SEMANTICS);
+    let f = o.read(true).open(p)?;
     // SAFETY: the handle is open, and the structure is plain integers.
     unsafe {
         let mut i: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();

@@ -17,14 +17,17 @@ mod join;
 mod limiter;
 mod links;
 mod manager;
+mod metainfo;
 mod probe;
 mod proc;
 mod queue;
 mod ramp;
 mod settings;
+mod sha1;
 mod splitter;
 mod state;
 mod store;
+mod torrent;
 mod transport;
 mod util;
 mod video;
@@ -46,10 +49,12 @@ pub struct VideoTools {
 pub struct EngineConfig {
     pub data_dir: PathBuf,
     pub video: VideoTools,
+    /// For torrents (docs/TORRENTS.md). None = the one that came with EyeDM.
+    pub aria2c: Option<PathBuf>,
 }
 
 /// Loads the saved state from `data_dir` and starts the engine. Only one engine can use
 /// a data folder at a time.
 pub fn start(cfg: EngineConfig, waker: Waker) -> Result<Arc<dyn EngineApi>, EngineError> {
-    manager::start(cfg.data_dir, cfg.video, waker)
+    manager::start(cfg.data_dir, cfg.video, cfg.aria2c, waker)
 }
