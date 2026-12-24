@@ -1,10 +1,10 @@
 # Each push to main builds the Mac and Windows apps and publishes them as a release, such as
-# v0.3.0-12: the version and the number of the run. Started by hand on another branch, it only
-# leaves the files on the run's page.
+# v0.3.0-12: the version and the number of the run. On `dev` or started by hand on another branch,
+# it only leaves the files on the run's page.
 name: Release
 on:
   push:
-    branches: [main, release-workflow]
+    branches: [main, dev, release-workflow]
     # Nothing in the apps changes with these.
     paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
@@ -29,6 +29,7 @@ jobs:
   mac:
     needs: version
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { runner: macos-26, arch: arm64, name: apple-silicon }
@@ -40,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo test --locked -p dm-api -p dm-engine -p dm-host -p dm-mac
+      - run: cargo test --locked --no-fail-fast -p dm-api -p dm-engine -p dm-host -p dm-mac
       - run: mac/build.sh
       - name: Pack
         run: |
@@ -91,8 +92,24 @@ jobs:
           path: dist/EyeDM-Setup.exe
           if-no-files-found: error
 
+  windows-tests:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        # The installer's take ten minutes.
+        crates: ['-p dm-setup', '--workspace --exclude dm-setup']
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+      - run: cargo test --locked --no-fail-fast ${{ matrix.crates }}
+
   release:
-    needs: [mac, windows]
+    needs: [mac, windows, windows-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -113,13 +130,3 @@ jobs:
           version=$(jq -r .version extension/manifest.json)
           gh release create "v$version-$GITHUB_RUN_NUMBER" files/* --target "$GITHUB_SHA" --latest \
             --title "EyeDM $version ($GITHUB_RUN_NUMBER)" --generate-notes
-
-  trial-tests:
-    runs-on: windows-2025
-    timeout-minutes: 45
-    env:
-      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
-      - run: cargo test --workspace --locked --no-fail-fast
