@@ -20,6 +20,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_millis(250);
+/// Marks the qualities of a broadcast on their way through the interface.
+const LIVE: &str = "|live";
 /// Downloads running at once over all queues; more wait as `Queued`.
 const MAX_RUNNING: usize = 32;
 const MAX_DESCRIPTION: usize = 4096;
@@ -174,6 +176,23 @@ impl Item {
     }
     fn status(&self) -> Status {
         lock(&self.shared.core).rec.status.clone()
+    }
+    /// `false` if it is not one.
+    fn end_recording(&self) -> bool {
+        let c = lock(&self.shared.core);
+        let v = c.rec.video.as_ref().filter(|v| v.live);
+        v.inspect(|v| v.over.store(true, Ordering::Release))
+            .is_some()
+    }
+    /// Something was recorded, and then EyeDM ended.
+    fn unfinished_recording(&self) -> bool {
+        let c = lock(&self.shared.core);
+        let live = c.rec.video.as_ref().is_some_and(|v| v.live);
+        let data = || {
+            let dir = crate::video::folder(&self.shared.folder);
+            c.rec.assembly.is_some() || crate::video::live::recorded(&dir).is_some()
+        };
+        live && c.rec.status != Status::Complete && data()
     }
     /// Only while nothing runs. The data stays; it is compared with what the new address sends.
     fn take_fresh(&mut self) {
@@ -367,7 +386,9 @@ pub fn start(
                         rec.status = Status::Stopped;
                     }
                 }
-                items.insert(id, Item::new(Shared::new(folder, rec, table)));
+                let mut i = Item::new(Shared::new(folder, rec, table));
+                i.waiting = i.unfinished_recording();
+                items.insert(id, i);
             }
             // An empty folder is left by a crash while adding or deleting.
             Err(EngineError::NotFound) => {
@@ -461,7 +482,9 @@ impl Manager {
                 i.after = After::Nothing;
             }
             if let Some(r) = &i.run {
+                // Not finished now: that may take long, and the next start does it.
                 r.stop();
+                i.end_recording();
             }
         }
         let t0 = Instant::now();
@@ -668,6 +691,9 @@ impl Manager {
         }
         i.run_no = no;
         i.stopping = false;
+        if let Some(v) = &mut lock(&i.shared.core).rec.video {
+            v.over = Arc::default();
+        }
         i.after = After::Nothing;
         let (a, b, l) = (self.tx.clone(), self.tx.clone(), self.tx.clone());
         let r = download::start(
@@ -767,7 +793,12 @@ impl Manager {
                 i.after = after;
             }
             i.stopping = true;
-            r.stop();
+            // A recording ends by that and is kept, unless it is to go.
+            let ends = matches!(i.after, After::Nothing | After::Requeue);
+            if !(ends && i.end_recording()) {
+                r.stop();
+                i.end_recording();
+            }
             return;
         }
         let status = i.status();
@@ -1476,7 +1507,9 @@ impl Manager {
     fn add_video(&mut self, a: AddVideo) -> Result<u64, EngineError> {
         let page = check_page(a.page)?;
         let bad = || EngineError::InvalidInput("video quality".into());
-        let choice = Choice::parse(&a.choice.key).ok_or_else(bad)?;
+        let key = a.choice.key.strip_suffix(LIVE);
+        let live = key.is_some();
+        let choice = Choice::parse(key.unwrap_or(&a.choice.key)).ok_or_else(bad)?;
         if choice.source > page.streams.len() {
             return Err(bad());
         }
@@ -1487,7 +1520,8 @@ impl Manager {
         rec.description = clean_text(&a.description);
         let direct = self.env.direct(&page, &choice).is_some();
         let v = set_video(&mut rec, &page, &choice)?;
-        (v.expected, v.size, v.direct) = (a.choice.size, a.choice.size, direct);
+        let size = a.choice.size.filter(|_| !live);
+        (v.expected, v.size, v.direct, v.live) = (size, size, direct && !live, live);
         self.insert(rec)
     }
 
@@ -1793,6 +1827,8 @@ fn set_video<'a>(
         ready: None,
         direct: false,
         wish: None,
+        live: false,
+        over: Arc::default(),
     }))
 }
 
@@ -1840,7 +1876,7 @@ fn describe(
         .found
         .iter()
         .map(|f| VideoChoice {
-            key: f.choice.key(),
+            key: f.choice.key() + if v.live { LIVE } else { "" },
             label: f.choice.label(),
             file_name: name(&f.choice.ext),
             size: f.size,
@@ -1856,7 +1892,7 @@ fn describe(
         choices,
         default_choice,
         suggested_dir,
-        live: false,
+        live: v.live,
     })
 }
 

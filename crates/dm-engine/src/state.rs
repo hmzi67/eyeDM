@@ -331,7 +331,7 @@ impl Shared {
                 .and_then(|v| v.wish)
                 .map(wish_label)
                 .or(choice.map(|c| c.label())),
-            live: false,
+            live: r.video.as_ref().is_some_and(|v| v.live),
             id: self.id,
             url: c.page.as_ref().map_or(&r.url, |p| &p.url).clone(),
             referer: r.referer.clone(),

@@ -182,6 +182,8 @@ pub struct Video {
     pub id: Option<u64>,
     /// By format: those that any download manager could fetch.
     pub direct: BTreeMap<String, Direct>,
+    /// Being broadcast now. Then `direct` has the playlists.
+    pub live: bool,
 }
 
 /// A plain file on a server. The address is as good as a login, so it is never written down.
@@ -193,6 +195,8 @@ pub struct Direct {
     pub user_agent: Option<String>,
     /// The site slows down requests for more than this.
     pub piece: Option<u64>,
+    /// `Video::id`
+    pub id: Option<u64>,
 }
 
 impl std::fmt::Debug for Direct {
@@ -416,8 +420,14 @@ fn best_picture(all: &[Good], height: u32, sound: Option<&Good>) -> Option<Found
 }
 
 /// `None` for anything that needs more than an address, a referer and a browser's name.
-fn direct(f: &Format) -> Option<Direct> {
-    let plain = matches!(text(&f.protocol), "http" | "https")
+/// Of a broadcast that is the playlist.
+fn direct(f: &Format, live: bool) -> Option<Direct> {
+    let plain = match text(&f.protocol) {
+        "http" | "https" => !live,
+        "m3u8" | "m3u8_native" => live,
+        _ => false,
+    };
+    let plain = plain
         && matches!(f.has_drm, Value::Null | Value::Bool(false))
         && (f.cookies.is_null() || f.cookies.as_str() == Some(""));
     let (url, login) = crate::http::parse_url(f.url.as_str().filter(|_| plain)?).ok()?;
@@ -427,6 +437,7 @@ fn direct(f: &Format) -> Option<Direct> {
         referer: None,
         user_agent: None,
         piece: number(&f.downloader_options["http_chunk_size"]).map(|n| n.max(1 << 20)),
+        id: None,
     };
     for (k, v) in f.http_headers.as_object().into_iter().flatten() {
         let v = v.as_str()?;
@@ -480,6 +491,22 @@ fn choices(formats: &[Format], duration: Option<u64>, ffmpeg: bool) -> Vec<Found
     out
 }
 
+/// What `video/live.rs` can record: one playlist with picture and sound. That is joined to
+/// nothing, but without ffmpeg it stays the TV stream it is.
+fn live_choices(formats: &[Format], ffmpeg: bool) -> Vec<Found> {
+    let both = |f: &&Format| {
+        text(&f.vcodec) != "none" && text(&f.acodec) != "none" && direct(f, true).is_some()
+    };
+    let formats: Vec<Format> = formats.iter().filter(both).cloned().collect();
+    let mut all = choices(&formats, None, false);
+    all.retain(|f| f.choice.kind != Kind::Sound);
+    for f in &mut all {
+        f.choice.ext = if ffmpeg { "mp4" } else { "ts" }.into();
+        (f.size, f.estimate) = (None, false);
+    }
+    all
+}
+
 /// Reads the output of `-J`.
 pub fn read(json: &[u8], ffmpeg: bool) -> Result<Video, VideoError> {
     let info: Option<Info> = serde_json::from_slice(json)
@@ -496,34 +523,46 @@ pub fn read(json: &[u8], ffmpeg: bool) -> Result<Video, VideoError> {
     } else if text(&info.kind) == "playlist" {
         return Err(VideoError::Unsupported);
     }
-    if info.live() {
+    let live = info.on_air();
+    if info.live() && !live {
+        // Not yet, or over but not yet worked up by the site.
         return Err(VideoError::Live);
     }
     let formats = info.formats.unwrap_or_default();
     let duration = number(&info.duration);
-    let found = choices(&formats, duration, ffmpeg);
+    let found = match live {
+        true => live_choices(&formats, ffmpeg),
+        false => choices(&formats, duration, ffmpeg),
+    };
     let pictures = |v: &[Found]| v.iter().any(|f| f.choice.kind != Kind::Sound);
-    if !ffmpeg && !pictures(&found) && pictures(&choices(&formats, duration, true)) {
+    if !live && !ffmpeg && !pictures(&found) && pictures(&choices(&formats, duration, true)) {
         return Err(VideoError::FfmpegMissing);
     }
     if found.is_empty() {
         let drm = |f: &Format| !matches!(f.has_drm, Value::Null | Value::Bool(false));
         return Err(match formats.iter().any(drm) {
             true => VideoError::Protected,
+            false if live => VideoError::Live,
             false => VideoError::Unsupported,
         });
     }
+    let video_id = info.id.as_str().map(|i| crate::util::hash(i.as_bytes()));
     Ok(Video {
         title: info.title.as_str().map(Into::into),
         duration,
         found,
-        id: info.id.as_str().map(|i| crate::util::hash(i.as_bytes())),
+        id: video_id,
+        live,
         direct: formats
             .iter()
             .take(MAX_FORMATS)
             .filter_map(|f| {
                 let id = f.format_id.as_str().filter(|s| good_id(s))?;
-                Some((id.to_string(), direct(f)?))
+                let d = Direct {
+                    id: video_id,
+                    ..direct(f, live)?
+                };
+                Some((id.to_string(), d))
             })
             .collect(),
     })
@@ -538,6 +577,14 @@ pub struct List {
 }
 
 impl Info {
+    fn on_air(&self) -> bool {
+        match text(&self.live_status) {
+            "" => self.is_live.as_bool() == Some(true),
+            s => s == "is_live",
+        }
+    }
+
+    /// Now, soon, or until a moment ago.
     fn live(&self) -> bool {
         self.is_live.as_bool() == Some(true)
             || matches!(
