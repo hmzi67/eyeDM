@@ -60,13 +60,13 @@ pub fn insert(w: Wnd, row: i32, cells: &[&str]) {
         let t = wide(text);
         let mut i = item(row, col as i32);
         i.pszText = t.as_ptr() as *mut u16;
-        let msg = if col == 0 {
+        let (msg, wp) = if col == 0 {
             i.mask = LVIF_TEXT;
-            LVM_INSERTITEMW
+            (LVM_INSERTITEMW, 0)
         } else {
-            LVM_SETITEMTEXTW
+            (LVM_SETITEMTEXTW, row as usize)
         };
-        w.send(msg, row as usize, &i as *const _ as isize);
+        w.send(msg, wp, &i as *const _ as isize);
     }
 }
 /// Makes the list show exactly `rows`, touching only what differs.

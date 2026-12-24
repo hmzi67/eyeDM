@@ -102,7 +102,7 @@ struct List {
 impl List {
     fn enable(&self, w: Wnd, on: bool) {
         for id in [
-            URL, READ, LIST, ALL, NONE, QUALITY, FOLDER, BROWSE, LATER, IDOK, UPDATE,
+            URL, READ, LIST, ALL, NONE, QUALITY, FOLDER, BROWSE, LATER, IDOK,
         ] {
             w.item(id).enable(on);
         }
@@ -193,6 +193,7 @@ impl List {
         self.list.replace(Some(list));
         w.item(MESSAGE).show(false);
         w.item(UPDATE).show(false);
+        w.item(UPDATE).enable(false);
         l.show(true);
         self.enable(w, true);
         w.set(STATUS, IDLE);

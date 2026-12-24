@@ -416,7 +416,7 @@ impl Dialog for Progress {
                 } else if model::can_resume(&i.status) {
                     app().send(Command::Resume(vec![self.id]));
                 } else if model::can_stop(&i.status) {
-                    small::stop(w, vec![self.id], true);
+                    small::stop(w, vec![self.id]);
                 }
             }
             _ => {}
@@ -425,7 +425,7 @@ impl Dialog for Progress {
     /// Cancel and Escape stop the download; the title-bar cross only closes the window.
     fn cancel(&self, w: Wnd) {
         if let Some(i) = app().download(self.id) {
-            if model::can_stop(&i.status) && !small::stop(w, vec![self.id], false) {
+            if model::can_stop(&i.status) && !small::stop(w, vec![self.id]) {
                 return;
             }
         }

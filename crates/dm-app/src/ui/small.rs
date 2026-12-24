@@ -99,13 +99,13 @@ fn ends_warning(names: &[String]) -> Option<String> {
          cannot go on later:\n\n{list}{more}"
     ))
 }
-/// Every way of stopping comes through here, so that none loses data without asking.
-/// `affected` picks the downloads that would stop. `told` = the user has just read that this ends
-/// a recording. False = the user decided against it.
-fn may_stop(owner: Wnd, told: bool, affected: impl Fn(&DownloadInfo) -> bool) -> bool {
+/// Every way of stopping comes through here, so that none loses data or ends a
+/// recording without asking.
+/// `affected` picks the downloads that would stop. False = the user decided against it.
+fn may_stop(owner: Wnd, affected: impl Fn(&DownloadInfo) -> bool) -> bool {
     let (lost, ends) = app().with_list(|d, _| {
         let all = || d.values().filter(|i| affected(i));
-        let ends = all().filter(|i| recording(i) && !told);
+        let ends = all().filter(|i| recording(i));
         (
             lost(all()),
             ends.map(|i| i.file_name.clone()).collect::<Vec<_>>(),
@@ -118,21 +118,21 @@ fn may_stop(owner: Wnd, told: bool, affected: impl Fn(&DownloadInfo) -> bool) ->
     let q = format!("{}\n\nStop anyway?", t.join("\n\n"));
     t.is_empty() || message_box(owner, "Stop", &q, BoxKind::YesNoWarn)
 }
-pub fn stop(owner: Wnd, ids: Vec<DownloadId>, told: bool) -> bool {
-    let go = may_stop(owner, told, |i| ids.contains(&i.id));
+pub fn stop(owner: Wnd, ids: Vec<DownloadId>) -> bool {
+    let go = may_stop(owner, |i| ids.contains(&i.id));
     if go {
         app().send(Command::Stop(ids));
     }
     go
 }
 pub fn stop_all(owner: Wnd) {
-    if may_stop(owner, false, |_| true) {
+    if may_stop(owner, |_| true) {
         app().send(Command::StopAll);
     }
 }
 /// Stopping a queue also stops its running downloads.
 pub fn stop_queue(owner: Wnd, q: QueueId) {
-    if may_stop(owner, false, |i| i.queue == Some(q)) {
+    if may_stop(owner, |i| i.queue == Some(q)) {
         app().send(Command::StopQueue(q));
     }
 }

@@ -265,5 +265,7 @@ fn a_live_recording_is_ended_and_kept() {
         (t.ends_with(" recorded") && !t.starts_with("0 ") && get(p, 13) == "&Stop").then_some(())
     });
     press(p, 13);
+    // Says that it ends for good.
+    press(window(&r, "Stop"), IDYES);
     window(&r, "Download complete");
 }

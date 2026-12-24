@@ -694,8 +694,7 @@ pub fn command(id: u16) {
         cmd::IMPORT => import(w),
         cmd::EXIT => tray::quit(),
         cmd::STOP => {
-            let told = recordings().1;
-            small::stop(w, sel, told);
+            small::stop(w, sel);
         }
         cmd::STOP_ALL => small::stop_all(w),
         cmd::RESUME => resume(&sel),
