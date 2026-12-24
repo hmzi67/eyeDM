@@ -1335,16 +1335,22 @@ fn a_playlist_takes_turns() {
         .add_list(entries.collect(), VideoQuality::UpTo(360), StartMode::Now)
         .unwrap();
     assert!(ids.windows(2).all(|w| w[0] < w[1]));
-    let most = std::cell::Cell::new(0);
     v.r.until("all complete", || {
-        let runs = |id: &&DownloadId| {
-            let s = v.r.status(**id);
-            !matches!(s, Status::Queued | Status::Complete)
-        };
-        most.set(most.get().max(ids.iter().filter(runs).count()));
         ids.iter().all(|id| v.r.status(*id) == Status::Complete)
     });
-    assert!((2..=4).contains(&most.get()), "{most:?}");
+    v.r.mark();
+    // From the events: when asked one by one, one can end and the next begin in between.
+    let (mut running, mut most) = (std::collections::HashSet::new(), 0);
+    for e in &v.r.events.borrow()[from..] {
+        if let Event::Changed(i) = e {
+            match i.status {
+                Status::Queued | Status::Complete => running.remove(&i.id),
+                _ => ids.contains(&i.id) && running.insert(i.id),
+            };
+            most = most.max(running.len());
+        }
+    }
+    assert!((2..=4).contains(&most), "{most}");
     // In their order.
     let started = |id: DownloadId| {
         let events = v.r.events.borrow();
@@ -1353,7 +1359,6 @@ fn a_playlist_takes_turns() {
         );
         at.unwrap()
     };
-    v.r.mark();
     assert!(started(ids[0]) < started(ids[5]));
     let mut want = [
         "_CON.mp4",
