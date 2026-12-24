@@ -10,6 +10,7 @@ mod download;
 mod dpapi;
 mod filename;
 mod formats;
+mod ftp;
 mod headers;
 mod http;
 mod join;

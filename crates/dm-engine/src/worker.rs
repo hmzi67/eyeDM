@@ -365,7 +365,12 @@ impl Job {
                 etag: r.etag.clone(),
                 last_modified: r.last_modified.clone(),
             };
-            let url = match http::parse_url(core.address.as_deref().unwrap_or(&r.url)) {
+            let url = match &core.address {
+                // Of a video.
+                Some(a) => http::web_url(a),
+                None => http::parse_url(&r.url),
+            };
+            let url = match url {
                 Ok((u, _)) => u,
                 Err(e) => return fatal(e),
             };
@@ -479,6 +484,7 @@ impl Job {
                 own: link.own,
                 saved: link.saved,
                 logins: &self.env.logins,
+                cancel: &self.cancel,
             },
         );
         if self.cancelled() {

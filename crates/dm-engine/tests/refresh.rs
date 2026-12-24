@@ -232,7 +232,7 @@ fn what_is_refused_changes_nothing() {
         &r,
         id,
         RequestSpec {
-            url: "ftp://a.test/x".into(),
+            url: "ftps://a.test/x".into(),
             ..Default::default()
         },
     );

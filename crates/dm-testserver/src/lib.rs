@@ -1,5 +1,7 @@
-//! Small HTTP server that misbehaves on request. Listens on 127.0.0.1 only.
+//! Small HTTP and FTP servers that misbehave on request. They listen on 127.0.0.1 only.
 //! For tests and hand testing; not for real use.
+mod ftp;
+pub use ftp::{Cut, FtpServer};
 use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Write};

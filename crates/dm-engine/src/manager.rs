@@ -1276,6 +1276,7 @@ impl Manager {
             self.counter += 1;
             let no = self.counter;
             let (env, a, tx) = (self.env.clone(), agent, self.tx.clone());
+            let stop = cancel.clone();
             std::thread::Builder::new()
                 .name("probe".into())
                 .spawn(move || {
@@ -1287,6 +1288,7 @@ impl Manager {
                             c.referer.as_deref(),
                             c.credentials.as_ref(),
                             &browser,
+                            &stop,
                         )
                     }))
                     .unwrap_or_else(|_| Err(EngineError::Io("internal error".into())));
@@ -1749,7 +1751,7 @@ fn describe(
 fn check_page(p: VideoPage) -> Result<VideoPage, EngineError> {
     let bad = |what: &str| EngineError::InvalidInput(what.into());
     // Logins do not go to yt-dlp.
-    let plain = |s: &str| http::parse_url(s).map(|(u, _)| u.to_string());
+    let plain = |s: &str| http::web_url(s).map(|(u, _)| u.to_string());
     if p.streams.len() > MAX_STREAMS {
         return Err(bad("streams"));
     }
@@ -1794,7 +1796,7 @@ fn check_request(r: &RequestSpec) -> Result<Checked, EngineError> {
     let referer = match r.referer.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(s) => {
-            let (u, _) = http::parse_url(s).map_err(|_| bad("referer"))?;
+            let (u, _) = http::web_url(s).map_err(|_| bad("referer"))?;
             Some(u.to_string())
         }
     };
@@ -1803,7 +1805,7 @@ fn check_request(r: &RequestSpec) -> Result<Checked, EngineError> {
     }
     let mut cookies = r.cookies.clone();
     for c in &cookies {
-        if http::parse_url(&c.url).is_err() || !header_ok(&c.header.0, MAX_COOKIE_HEADER) {
+        if http::web_url(&c.url).is_err() || !header_ok(&c.header.0, MAX_COOKIE_HEADER) {
             return Err(bad("cookies"));
         }
     }

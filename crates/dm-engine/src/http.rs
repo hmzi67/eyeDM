@@ -29,7 +29,16 @@ pub struct ProxyConf {
     pub credentials: Option<Credentials>,
 }
 
-/// Accepts absolute http(s) URLs. Removes the fragment and any user:password part,
+/// Like `parse_url`, for what makes sense on the web only: pages, videos, cookies, redirects.
+pub fn web_url(s: &str) -> Result<(Url, Option<Credentials>), EngineError> {
+    let r = parse_url(s)?;
+    match r.0.scheme() {
+        "ftp" => Err(EngineError::UnsupportedScheme),
+        _ => Ok(r),
+    }
+}
+
+/// Accepts absolute http(s) and ftp URLs. Removes the fragment and any user:password part,
 /// returning the latter separately.
 pub fn parse_url(s: &str) -> Result<(Url, Option<Credentials>), EngineError> {
     let s = s.trim();
@@ -37,11 +46,14 @@ pub fn parse_url(s: &str) -> Result<(Url, Option<Credentials>), EngineError> {
         return Err(EngineError::InvalidUrl);
     }
     let mut u = Url::parse(s).map_err(|_| EngineError::InvalidUrl)?;
-    if !matches!(u.scheme(), "http" | "https") {
+    if !matches!(u.scheme(), "http" | "https" | "ftp") {
         return Err(EngineError::UnsupportedScheme);
     }
     if u.host_str().is_none_or(str::is_empty) || u.port() == Some(0) {
         return Err(EngineError::InvalidUrl);
+    }
+    if u.scheme() == "ftp" {
+        crate::ftp::file_path(&u)?;
     }
     let decode = |s: &str| {
         percent_encoding::percent_decode_str(s)
@@ -134,7 +146,7 @@ impl Browser {
         let cookie = |c: &SiteCookies| {
             let mut v = HeaderValue::from_bytes(c.header.0.trim().as_bytes()).ok()?;
             v.set_sensitive(true);
-            Some((parse_url(&c.url).ok()?.0, v))
+            Some((web_url(&c.url).ok()?.0, v))
         };
         Browser {
             cookies: cookies.iter().filter_map(cookie).collect(),
@@ -163,6 +175,8 @@ pub struct Request<'a> {
     /// Saved credentials for exactly this scheme, host and port.
     pub saved: &'a dyn Fn(&Url) -> Option<Credentials>,
     pub logins: &'a Logins,
+    /// The one the agent was made with.
+    pub cancel: &'a Arc<AtomicBool>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -439,10 +453,13 @@ fn with_login(
 }
 
 pub fn send(agent: &Agent, req: &Request) -> Result<Response, HttpError> {
+    if req.url.scheme() == "ftp" {
+        return crate::ftp::send(agent, req);
+    }
     let mut url = req.url.clone();
     let mut hops = Hops::new(&url);
     let mut passed = Vec::new();
-    let mut referer = req.referer.and_then(|r| Some(parse_url(r).ok()?.0));
+    let mut referer = req.referer.and_then(|r| Some(web_url(r).ok()?.0));
     for _ in 0..=MAX_REDIRECTS {
         // Once shortened for one site, it stays so for the rest of the way.
         referer = referer.and_then(|r| referer_for(r, &url));
@@ -489,8 +506,8 @@ pub fn send(agent: &Agent, req: &Request) -> Result<Response, HttpError> {
                 .join(next.trim())
                 .map_err(|_| HttpError::Fatal(EngineError::Protocol("bad redirect".into())))?;
             passed.extend(login.map(|c| (url.clone(), c)));
-            // Credentials inside a redirect are dropped by parse_url.
-            url = parse_url(next.as_str()).map_err(HttpError::Fatal)?.0;
+            // Credentials inside a redirect are dropped by web_url.
+            url = web_url(next.as_str()).map_err(HttpError::Fatal)?.0;
             hops.visit(&url);
             continue;
         }
@@ -583,12 +600,25 @@ mod tests {
         assert_eq!(p.as_str(), "https://example.com/a");
         let c = c.unwrap();
         assert_eq!((c.user.as_str(), c.password.0.as_str()), ("ann", "p@ss"));
-        for s in ["ftp://h/x", "file:///c:/x", "javascript:1", "data:,x"] {
+        for s in ["ftps://h/x", "file:///c:/x", "javascript:1", "data:,x"] {
             assert_eq!(parse_url(s).unwrap_err(), EngineError::UnsupportedScheme);
         }
         for s in ["", "h/x", "http://", "http://h:0/", "http://h:99999/"] {
             assert_eq!(parse_url(s).unwrap_err(), EngineError::InvalidUrl, "{s}");
         }
+        let (p, c) = parse_url("ftp://ann:pw@h:21/a%20b#x").unwrap();
+        assert_eq!(
+            (p.as_str(), c.unwrap().user.as_str()),
+            ("ftp://h/a%20b", "ann")
+        );
+        assert_eq!(
+            web_url("ftp://h/x").unwrap_err(),
+            EngineError::UnsupportedScheme
+        );
+        assert_eq!(
+            parse_url("ftp://h/%0a").unwrap_err(),
+            EngineError::InvalidUrl
+        );
     }
 
     #[test]
