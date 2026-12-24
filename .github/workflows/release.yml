@@ -4,6 +4,7 @@ name: Release
 on:
   push:
     tags: ['v*']
+    branches: [release-workflow]
   workflow_dispatch:
 
 permissions:
@@ -105,3 +106,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "EyeDM ${GITHUB_REF_NAME#v}" --generate-notes
+
+  trial-tests:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+      - run: cargo test --workspace --locked --no-fail-fast
