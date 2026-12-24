@@ -35,15 +35,15 @@ fn many_connections_ramp_up_and_are_faster() {
     r.check("a.bin", 11, size);
     assert!(took < 0.85 * size as f64 / 300_000.0, "took {took:.1} s");
     assert!(r.server.peak() >= 4);
-    // 1, then 2 after two seconds, then 4 after two more.
+    // 1, then 2 after two seconds, then 4 after two more. Counted from the start, as the engine
+    // does: on a busy machine a request can reach the server late.
     let at: Vec<f64> = r
         .server
         .log()
         .iter()
         .map(|l| l.at.duration_since(t0).as_secs_f64())
         .collect();
-    assert!(at[0] < 1.5 && at[1] - at[0] >= 1.8, "{at:?}");
-    assert!(at[2] - at[1] >= 1.8, "{at:?}");
+    assert!(at[0] < 1.5 && at[1] >= 1.8 && at[2] >= 3.8, "{at:?}");
 }
 
 #[test]
