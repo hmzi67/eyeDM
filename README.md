@@ -7,6 +7,8 @@
 Files in several parts at once, downloads that resume, videos straight from your browser, and torrents.</p>
 
 <p align="center">
+  <a href="https://github.com/hmzi67/eyeDM/releases/latest"><img src="https://img.shields.io/github/v/release/hmzi67/eyeDM?label=release&color=3f8fd0" alt="Latest release"></a>
+  <a href="https://github.com/hmzi67/eyeDM/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/hmzi67/eyeDM/release.yml?branch=main&label=build" alt="Build status"></a>
   <a href="#install-on-a-mac"><img src="https://img.shields.io/badge/macOS-14%2B-0b162e?logo=apple&logoColor=white" alt="macOS 14 or later"></a>
   <a href="#install-on-windows"><img src="https://img.shields.io/badge/Windows-64--bit-0b162e" alt="64-bit Windows"></a>
   <img src="https://img.shields.io/badge/engine-Rust-3f8fd0?logo=rust&logoColor=white" alt="Engine written in Rust">
@@ -15,10 +17,10 @@ Files in several parts at once, downloads that resume, videos straight from your
 
 <p align="center">
   <a href="#features">Features</a> ·
-  <a href="#install-on-a-mac">Mac</a> ·
-  <a href="#install-on-windows">Windows</a> ·
-  <a href="#using-it">Using it</a> ·
-  <a href="#limits">Limits</a> ·
+  <a href="#whats-new">What's new</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#limitations">Limitations</a> ·
   <a href="#for-developers">For developers</a>
 </p>
 
@@ -28,52 +30,79 @@ Files in several parts at once, downloads that resume, videos straight from your
 </picture></a><br>
 <a href="docs/demo.mp4?raw=true"><b>Download the demo with sound</b></a> (MP4, 31 seconds, 7.5 MB)</p>
 
+## Overview
+
+EyeDM takes over downloads from Chrome, Edge and Brave, fetches each file over several connections, and picks up
+where it stopped after an interruption. It also saves videos and playlists, records live broadcasts and downloads
+torrents, all in one list. It is a small native program with an engine in Rust: no Electron and no web view.
+
 <p align="center"><img src="docs/images/main.png" width="720" alt="The main window on a Mac with sample downloads: two running in eight parts each, one paused, one failed, one waiting for the schedule, two done"></p>
 
-EyeDM takes over downloads from Chrome, Edge and Brave, fetches each file over several connections,
-and picks up where it stopped after an interruption. It is a small native program: no Electron and no web view.
+<p align="center"><sub>The Mac app with sample downloads. The Windows app looks different.</sub></p>
 
 ## Features
 
-- ⚡ **Several connections per file**, up to 32. When one part finishes early, it helps with another,
-  and the progress bar shows every part.
-- 🔁 **Resume** after a pause, a lost connection, a crash or a restart.
-- 🌐 **Browser add-on** for Chrome, Edge and Brave that hands downloads to the app.
-- 🎬 **Videos** from YouTube and other streaming sites, with a choice of quality, through
-  [yt-dlp](https://github.com/yt-dlp/yt-dlp).
-- 🎞️ **Playlists and channels:** pick the videos you want and one quality for all of them.
-- 🔴 **Live recording** of broadcasts. Stop when you like, and the video is kept.
-- 🧲 **Torrents** from magnet links and `.torrent` files, with a choice of files, through
-  [aria2](https://aria2.github.io).
-- 🕸️ **Links on a page:** give the address of a page, filter what it links to, and download what you tick.
-- 📋 **Many links at once:** paste a text, and EyeDM finds the addresses in it.
-- 🔒 **Private:** no account, no analytics, no server of its own. Saved logins are encrypted.
+**Downloads**
+
+- **Several connections per file**, up to 32. When one part finishes early, it helps with another, and the
+  progress bar shows every part.
+- **Resume** after a pause, a lost connection, a crash or a restart, and with a new link when the old one has expired.
+- **HTTP, HTTPS and FTP**, with Basic and Digest logins.
+- **Many links at once:** paste a text, and EyeDM finds the addresses in it.
+- **Links on a page:** give the address of a page, filter what it links to, and download what you tick.
+
+**Torrents**
+
+- **Magnet links and `.torrent` files** in the same list as every other download.
+- **Choice of files:** see the names and sizes first, and tick only what you want.
+- **Nothing more to install:** [aria2](https://aria2.github.io), which does the work, comes with the app.
+- **Sending stops** when the download is complete, and is limited to 512 KB/s until then.
+
+**Videos**
+
+- **YouTube and other streaming sites**, with a choice of quality, through [yt-dlp](https://github.com/yt-dlp/yt-dlp).
+- **Playlists and channels:** pick the videos you want and one quality for all of them.
+- **Live recording** of broadcasts. Stop when you like, and the video is kept.
+
+**Control and privacy**
+
+- **Browser add-on** for Chrome, Edge and Brave that hands downloads to the app.
+- **Queue, schedule and speed limit**, and shutting down the computer when everything is finished.
+- **Rules of your own:** file types and a folder for each category, connections for single sites, and a proxy.
+- **Private:** no account, no analytics, no server of its own. Saved logins are encrypted.
+
+### Platforms
 
 | | macOS | Windows |
 |---|:---:|:---:|
-| Parts, resume, queue, speed limit | ✅ | ✅ |
-| Browser add-on and videos | ✅ | ✅ |
-| Playlists, live recording, links on a page | ✅ | ✅ |
-| Torrents, with a choice of files | ✅ | ✅ |
-| Magnet links and `.torrent` files open in EyeDM | ✅ | – |
-| HTTP, HTTPS and FTP, with Basic and Digest logins | ✅ | ✅ |
-| Schedule | ✅ | ✅ |
-| *Get a new link* for an expired address | ✅ | ✅ |
-| Shut down when finished | ✅ | ✅ |
-| Proxy and per-site limits | ✅ | ✅ |
-| Your own file types and folder for each category | ✅ | ✅ |
+| Everything listed above | ✅ | ✅ |
+| Magnet links and `.torrent` files open in EyeDM from the browser or file manager | ✅ | Paste the link or open the file in EyeDM |
 | Light and dark theme | ✅ | – |
 
-The pictures show the Mac app. The Windows app looks different.
+## What's new
 
-## Install on a Mac
+| Version | Added |
+|---|---|
+| **0.5.0** | Torrents from magnet links and `.torrent` files, with a choice of files |
+| **0.4.0** | Playlists and channels, live recording, links on a page, FTP, Digest logins, less to fetch again after a crash |
 
-You need macOS 14 or later.
+Every build is on the [releases page](https://github.com/hmzi67/eyeDM/releases).
+
+## Installation
+
+| Your computer | File from the [latest release](https://github.com/hmzi67/eyeDM/releases/latest) |
+|---|---|
+| Mac with an M1 or later, macOS 14 or later | `EyeDM-mac-apple-silicon.zip` |
+| Mac with Intel, macOS 14 or later | `EyeDM-mac-intel.zip` |
+| Windows, 64-bit | `EyeDM-Setup.exe` |
+
+`SHA256SUMS.txt` in the release has the checksums.
+
+### Install on a Mac
 
 **1. Install the app**
 
-Download the file for your Mac from the [latest release](https://github.com/hmzi67/eyeDM/releases/latest) and open it
-to unpack it: `EyeDM-mac-apple-silicon.zip` for an M1 or later, `EyeDM-mac-intel.zip` for an Intel Mac. Then, in Terminal:
+Download the file for your Mac and open it to unpack it. Then, in Terminal:
 
 ```sh
 cd ~/Downloads/EyeDM-mac-*/
@@ -83,8 +112,9 @@ xattr -dr com.apple.quarantine .
 
 This puts it in `~/Applications` and registers it with your browsers.
 
-The app is not notarised by Apple, so macOS refuses a downloaded copy. The `xattr` line tells macOS that you trust this
-one; leave it out if you do not, and [build the app yourself](#build-on-a-mac).
+> [!NOTE]
+> The app is not notarised by Apple, so macOS refuses a downloaded copy. The `xattr` line tells macOS that you trust
+> this one; leave it out if you do not, and [build the app yourself](#build-on-a-mac).
 
 **2. Add the browser add-on**
 
@@ -110,27 +140,30 @@ brew install yt-dlp ffmpeg
 
 </details>
 
-## Install on Windows
+### Install on Windows
 
-1. Download `EyeDM-Setup.exe` from the [latest release](https://github.com/hmzi67/eyeDM/releases/latest) and run it.
-   It needs no administrator rights.
+1. Download `EyeDM-Setup.exe` and run it. It needs no administrator rights.
 2. In EyeDM, open **Menu > Options > Browsers** and follow the steps there to add the browser add-on.
+3. For videos in higher qualities, install [ffmpeg](https://ffmpeg.org/). For YouTube,
+   [Node.js](https://nodejs.org/) helps too. Both are optional.
 
-The installer is not signed, so Windows may show a "Windows protected your PC" warning. You can compare the file
-with `SHA256SUMS.txt` in the release. Some antivirus programs also warn about `aria2c.exe`, the part for torrents. It needs 64-bit Windows and has only been tried on Windows 11
-and, by automatic checks, on Windows Server 2025. For videos in
-higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](https://nodejs.org/) helps too.
+> [!NOTE]
+> The installer is not signed, so Windows may show a "Windows protected your PC" warning; you can compare the file with
+> `SHA256SUMS.txt`. Some antivirus programs also warn about `aria2c.exe`, the part for torrents. EyeDM has only been
+> tried on Windows 11 and, by automatic checks, on Windows Server 2025.
 
-## Using it
+## Usage
 
-- **From the browser:** click a download as usual. EyeDM asks for the name and folder, then starts.
-- **By hand:** choose **Add Download** (<kbd>⌘</kbd><kbd>N</kbd> on a Mac) and paste one address, or a text with several.
-- **Videos:** use the button that the add-on shows on a player, then pick a quality.
-- **A playlist or a page with many links:** on a Mac, choose **Videos of a List** or **Links on a Page** in the File
-  menu; on Windows, **Videos of a playlist** or **Links of a page** in the menu.
-- **A live broadcast:** add its address like a video's, and choose **Record**.
-- **Torrents:** paste a magnet link like any address, or choose **Open Torrent File** in the File menu (on Windows,
-  **Torrent file** in the menu). Tick the files you want.
+| To download | Do this |
+|---|---|
+| A file in the browser | Click it as usual. EyeDM asks for the name and folder, then starts. |
+| One or many addresses | Choose **Add Download** (<kbd>⌘</kbd><kbd>N</kbd> on a Mac) and paste an address, or a text with several. |
+| A torrent | Paste a magnet link like any address, or choose **Open Torrent File** in the File menu (Windows: **Torrent file** in the menu). Tick the files you want. |
+| A video | Use the button that the add-on shows on a player, then pick a quality. |
+| A playlist or channel | Choose **Videos of a List** in the File menu (Windows: **Videos of a playlist** in the menu). |
+| The links on a page | Choose **Links on a Page** in the File menu (Windows: **Links of a page** in the menu). |
+| A live broadcast | Add its address like a video's, and choose **Record**. |
+
 - **Settings** (<kbd>⌘</kbd><kbd>,</kbd> on a Mac): folder, connections for each file, downloads at once, the speed limit,
   file types for each category, limits for single sites, the proxy, and the theme on a Mac.
 - **An expired link** (on a Mac): right-click the download and choose **Get a New Link**. Start the file again in the
@@ -140,13 +173,16 @@ higher qualities, install [ffmpeg](https://ffmpeg.org/); for YouTube, [Node.js](
 
 <p align="center"><img src="docs/images/add.png" width="480" alt="The question before a download: its name, size and folder"></p>
 
-## Limits
+## Limitations
+
+> [!IMPORTANT]
+> Only download and share what you have the right to.
 
 - **Torrents:** while one downloads, parts of it are also sent to others, at up to 512 KB/s, and they can see your IP
-  address. A proxy does not hide it. Sending stops when the download is complete. Only download what you may share.
+  address. A proxy does not hide it. Sending stops when the download is complete.
   Torrents of version 2 alone are not supported. The firewall may ask whether `aria2c`, the part for torrents, may
   accept connections; without that, a download still works, but can be slower.
-- **Video:** nothing with DRM, and nothing that needs a login. Only download what you may save.
+- **Video:** nothing with DRM, and nothing that needs a login.
 - **Live broadcasts:** only HLS streams with picture and sound together and without encryption. Recording starts when you
   press Record, not at the beginning of the broadcast, and cannot be paused.
 - **Playlists:** the first 500 videos.
