@@ -22,11 +22,11 @@ Files in several parts at once, downloads that resume, videos straight from your
   <a href="#for-developers">For developers</a>
 </p>
 
-<p align="center"><a href="docs/demo.mp4"><picture>
+<p align="center"><a href="docs/demo.mp4?raw=true"><picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/demo-still.webp">
   <img src="docs/images/demo.webp" width="720" alt="Demo: a video on a web page is sent to EyeDM with one click and downloads over eight connections">
 </picture></a><br>
-<a href="docs/demo.mp4"><b>▶ Watch the demo with sound</b></a> (31 seconds, with a demo file)</p>
+<a href="docs/demo.mp4?raw=true"><b>Download the demo with sound</b></a> (MP4, 31 seconds, 7.5 MB)</p>
 
 <p align="center"><img src="docs/images/main.png" width="720" alt="The main window on a Mac with sample downloads: two running in eight parts each, one paused, one failed, one waiting for the schedule, two done"></p>
 
