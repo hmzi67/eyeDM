@@ -171,7 +171,11 @@ brew install yt-dlp ffmpeg
 - **Schedule and shutting down** (on a Mac): use the clock in the toolbar. EyeDM must be open and the Mac awake when the
   schedule begins. macOS asks once whether EyeDM may shut down the Mac.
 
-<p align="center"><img src="docs/images/add.png" width="480" alt="The question before a download: its name, size and folder"></p>
+<p align="center">
+  <img src="docs/images/add.png" width="400" alt="The question before a download: its name, size and folder">
+  <img src="docs/images/torrent.png" width="400" alt="The window of a torrent: its six files with their sizes, each with a tick box, the name and the folder">
+</p>
+<p align="center"><sub>Before a download starts: a file, and a torrent with a choice of its files.</sub></p>
 
 ## Limitations
 
