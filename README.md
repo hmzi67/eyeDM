@@ -92,8 +92,8 @@ Every build is on the [releases page](https://github.com/hmzi67/eyeDM/releases).
 
 | Your computer | File from the [latest release](https://github.com/hmzi67/eyeDM/releases/latest) |
 |---|---|
-| Mac with an M1 or later, macOS 14 or later | `EyeDM-mac-apple-silicon.zip` |
-| Mac with Intel, macOS 14 or later | `EyeDM-mac-intel.zip` |
+| Mac with an M1 or later, macOS 14 or later | `EyeDM-mac-apple-silicon.dmg` |
+| Mac with Intel, macOS 14 or later | `EyeDM-mac-intel.dmg` |
 | Windows, 64-bit | `EyeDM-Setup.exe` |
 
 `SHA256SUMS.txt` in the release has the checksums.
@@ -102,25 +102,19 @@ Every build is on the [releases page](https://github.com/hmzi67/eyeDM/releases).
 
 **1. Install the app**
 
-Download the file for your Mac and open it to unpack it. Then, in Terminal:
-
-```sh
-cd ~/Downloads/EyeDM-mac-*/
-xattr -dr com.apple.quarantine .
-./install.sh
-```
-
-This puts it in `~/Applications` and registers it with your browsers.
+Open the downloaded `.dmg` file, drag **EyeDM** to **Applications**, and open it there. The first start connects EyeDM
+with Chrome, Edge and Brave; there is nothing to type in Terminal.
 
 > [!NOTE]
-> The app is not notarised by Apple, so macOS refuses a downloaded copy. The `xattr` line tells macOS that you trust
-> this one; leave it out if you do not, and [build the app yourself](#build-on-a-mac).
+> The app is not notarised by Apple, so macOS refuses it the first time. If you trust this copy, open
+> **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. If not,
+> [build the app yourself](#build-on-a-mac).
 
 **2. Add the browser add-on**
 
-1. Open the browser's extensions page, such as `chrome://extensions`, and turn on **Developer mode**.
-2. Choose **Load unpacked** and pick `~/Library/Application Support/EyeDM/extension`.
-   In the file dialog, <kbd>⌘</kbd><kbd>⇧</kbd><kbd>G</kbd> lets you paste that path.
+Browsers do not let a program do this by itself. EyeDM shows the steps the first time, and later under
+**EyeDM > Connect Your Browser**: turn on **Developer mode** on the browser's extensions page, and drag the add-on's
+folder onto it.
 
 **3. For videos** (optional)
 
@@ -132,9 +126,8 @@ brew install yt-dlp ffmpeg
 <summary>Updating, removing and the keychain question</summary>
 
 - **Update:** quit EyeDM and install the new version in the same way. Reload the add-on on the extensions page.
-- **Installed when it was still called Tidepull?** `install.sh` takes over your list and settings. Then remove
-  the add-on in your browser and load it again from the folder above.
-- **Remove:** `./install.sh --uninstall`. Your downloads and the list stay.
+- **Installed before in `~/Applications`?** Remove that copy, so that you do not have two. The list and settings stay.
+- **Remove:** quit EyeDM, move it to the Trash, and remove the add-on in the browser. Your downloads and the list stay.
 - **Keychain:** logins are encrypted with a key in the keychain. After an update, macOS asks
   once whether it may use that key; choose *Always Allow*.
 

@@ -44,6 +44,7 @@ struct MainView: View {
                     if let o = model.options {
                         ScheduleView(schedule: o.schedule, atOnce: o.scheduleAtOnce, runs: o.scheduleRuns)
                     }
+                case .connect: ConnectView()
                 case .renew(let r): RenewView(model: model, row: r)
                 }
             }

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Installs the EyeDM.app beside it, or dist/EyeDM.app (mac/build.sh), for this user, and tells Chrome, Edge, Brave and
+# For those who build it themselves; others get a disk image (mac/dmg.sh).
+# Installs dist/EyeDM.app (mac/build.sh) for this user, and tells Chrome, Edge, Brave and
 # Chromium about it. Needs no administrator rights. Run it again after installing another browser.
 #   mac/install.sh              install or update
 #   mac/install.sh --uninstall  remove the app; your downloads and the list stay
@@ -37,8 +38,6 @@ if [ "${1:-}" = --uninstall ]; then
 fi
 
 here=$(cd "$(dirname "$0")" && pwd)
-# In a download they lie side by side.
-if [ -d "$here/EyeDM.app" ]; then DIST=$here; fi
 new="${DIST:-$here/../dist}/EyeDM.app"
 [ -d "$new" ] || { echo "$new is missing: run mac/build.sh first" >&2; exit 1; }
 

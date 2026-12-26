@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.openMain = { [weak self] in self?.showMain() }
         let args = CommandLine.arguments
         let dir = args.firstIndex(of: "--data-dir").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+        if dir == nil, misplaced { return }
         // From the browser: only the question it leads to is shown.
         if !args.contains("--minimized") {
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -35,7 +36,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.begin(state)
             model.open(waiting)
             waiting = []
+            // Once, and never in front of a question from the browser.
+            if dir == nil, !args.contains("--minimized"), !UserDefaults.standard.bool(forKey: "connectShown") {
+                UserDefaults.standard.set(true, forKey: "connectShown")
+                model.sheet = .connect
+            }
         }
+    }
+
+    /// Opened in the disk image, or from a place that macOS makes up for a download that was not
+    /// moved yet. The browsers would be told of a place that is gone soon.
+    private var misplaced: Bool {
+        let path = Bundle.main.bundlePath
+        guard path.hasPrefix("/Volumes/EyeDM") || path.contains("/AppTranslocation/") else { return false }
+        fail("Drag EyeDM to the Applications folder first, and open it there.", "Almost there")
+        return true
     }
 
     private var started = false
@@ -46,11 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if started { model.open(urls) } else { waiting += urls }
     }
 
-    private func fail(_ text: String) {
+    private func fail(_ text: String, _ title: String = "EyeDM cannot start") {
         splash?.close()
         splash = nil
         let a = NSAlert()
-        (a.messageText, a.informativeText, a.alertStyle) = ("EyeDM cannot start", text, .critical)
+        (a.messageText, a.informativeText, a.alertStyle) = (title, text, .critical)
         NSApp.activate()
         a.runModal()
         NSApp.terminate(nil)
@@ -113,6 +128,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         p.allowsMultipleSelection = true
         p.allowedContentTypes = [UTType(filenameExtension: "torrent")].compactMap(\.self)
         if p.runModal() == .OK { model.open(p.urls) }
+    }
+
+    @objc func connectBrowser() {
+        showMain()
+        model.sheet = .connect
     }
 
     @objc func showSchedule() {

@@ -7,6 +7,9 @@ private func wake() {
 
 /// The engine, spoken to in JSON (crates/dm-mac).
 enum Core {
+    /// The browser's add-on, which the engine puts there.
+    static let addOn = URL.applicationSupportDirectory.appending(path: "EyeDM/extension")
+
     static func start(dataDir: String?) -> State? { decode(tp_start(dataDir, wake)) }
     static func drain() -> [Event] { decode(tp_drain()) ?? [] }
     static func progress() -> [Look] { decode(tp_progress()) ?? [] }

@@ -52,28 +52,33 @@ jobs:
       - name: A real torrent, on this computer only
         run: EYEDM_ARIA2C="$PWD/tools/aria2c" cargo test --locked -p dm-engine --test torrent -- --ignored
       - run: mac/build.sh
-      - name: Pack
+      - run: mac/dmg.sh "$NAME.dmg"
+      - name: Check what was packed, as someone who installs it
         run: |
-          mkdir "$NAME"
-          mv dist/EyeDM.app "$NAME/"
-          cp mac/install.sh "$NAME/"
-          # Unlike the upload, keeps what may be run and what is a link.
-          ditto -c -k --keepParent "$NAME" "$NAME.zip"
-      - name: Check what was packed
-        run: |
-          ditto -x -k "$NAME.zip" unpacked
-          cd "unpacked/$NAME"
-          codesign --verify --strict EyeDM.app
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$NAME.dmg"
+          ditto "$RUNNER_TEMP/dmg/EyeDM.app" /Applications/EyeDM.app
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+          app=/Applications/EyeDM.app/Contents/MacOS
+          codesign --verify --strict /Applications/EyeDM.app
           for f in EyeDM eyedm-host aria2c; do
-            [ "$(lipo -archs "EyeDM.app/Contents/MacOS/$f")" = ${{ matrix.arch }} ]
+            [ "$(lipo -archs "$app/$f")" = ${{ matrix.arch }} ]
           done
-          EyeDM.app/Contents/MacOS/aria2c --version | grep '^aria2 version'
-          mkdir -p "$RUNNER_TEMP/home/Library/Application Support/Google/Chrome"
-          HOME="$RUNNER_TEMP/home" ./install.sh
+          "$app/aria2c" --version | grep '^aria2 version'
+          # The first start alone connects it with the browsers.
+          chrome="$HOME/Library/Application Support/Google/Chrome"
+          mkdir -p "$chrome"
+          open /Applications/EyeDM.app
+          for _ in $(seq 60); do
+            [ -f "$chrome/NativeMessagingHosts/com.eyedm.host.json" ] && break
+            sleep 1
+          done
+          grep -F "$app/eyedm-host" "$chrome/NativeMessagingHosts/com.eyedm.host.json"
+          [ -f "$HOME/Library/Application Support/EyeDM/extension/manifest.json" ]
+          HOME="$RUNNER_TEMP/home" mac/install.sh
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.NAME }}
-          path: ${{ env.NAME }}.zip
+          path: ${{ env.NAME }}.dmg
           if-no-files-found: error
       # Its licence wants the source to be offered beside the program.
       - if: matrix.arch == 'arm64'

@@ -23,6 +23,7 @@ enum Menus {
             item("About EyeDM", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             .separator(),
             item("Settings…", #selector(AppDelegate.showSettings), ",", to: d),
+            item("Connect Your Browser…", #selector(AppDelegate.connectBrowser), to: d),
             .separator(),
             item("Hide EyeDM", #selector(NSApplication.hide(_:)), "h"),
             others,

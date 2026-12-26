@@ -29,12 +29,13 @@ final class Model {
     enum Adding: String, CaseIterable { case files, list, page }
 
     enum Sheet: Identifiable {
-        case add, schedule, renew(Row)
+        case add, schedule, connect, renew(Row)
 
         var id: String {
             switch self {
             case .add: "add"
             case .schedule: "schedule"
+            case .connect: "connect"
             case .renew(let r): "renew \(r.id)"
             }
         }

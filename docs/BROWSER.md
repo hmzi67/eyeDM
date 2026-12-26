@@ -13,8 +13,9 @@ Browser add-on (Manifest V3; Chrome, Edge, Brave) <-> `eyedm-host.exe` (native m
   `Software\Microsoft\Edge\NativeMessagingHosts\...`,
   `Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\...` and `Software\Chromium\...`.
 
-- On a Mac, `mac/install.sh` writes the same JSON file into `NativeMessagingHosts` of each browser's
-  folder in `~/Library/Application Support`. The host is `EyeDM.app/Contents/MacOS/eyedm-host` and
+- On a Mac, the app writes the same JSON file into `NativeMessagingHosts` of each browser's
+  folder in `~/Library/Application Support` at every start (`dm-mac/src/browsers.rs`), and copies the add-on
+  to `EyeDM/extension` there. The host is `EyeDM.app/Contents/MacOS/eyedm-host` and
   starts that app only.
 
 ## Messages (JSON, UTF-8, at most 1 MB)

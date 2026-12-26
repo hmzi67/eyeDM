@@ -2,6 +2,7 @@
 //! take and give JSON; the header is `mac/eyedm.h`.
 #![cfg(target_os = "macos")]
 
+mod browsers;
 mod core;
 mod listen;
 
@@ -77,6 +78,19 @@ fn take_over(old: &Path, new: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Nothing to do when it does not run from an app, as in tests.
+fn connect(data: &Path) -> std::io::Result<()> {
+    let me = std::env::current_exe()?;
+    let bundle = me.ancestors().nth(3);
+    match (
+        bundle.filter(|b| b.extension() == Some("app".as_ref())),
+        data.parent(),
+    ) {
+        (Some(bundle), Some(support)) => browsers::connect(support, bundle, data),
+        _ => Ok(()),
+    }
+}
+
 /// Starts everything; once per run, and not on the main thread: it reads the disk and perhaps the
 /// keychain. `wake` is called from any thread when `tp_drain` has something new.
 /// Gives `{"error": ...}` or the first state.
@@ -88,6 +102,7 @@ pub unsafe extern "C" fn tp_start(data_dir: *const c_char, wake: extern "C" fn()
     // Only a Rust `main` does this by itself.
     libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     let dir = text(data_dir).map(PathBuf::from);
+    let usual = dir.is_none();
     answer(|| {
         let dir = match dir {
             Some(d) => d,
@@ -104,7 +119,12 @@ pub unsafe extern "C" fn tp_start(data_dir: *const c_char, wake: extern "C" fn()
         };
         Some(match Core::start(dir.clone(), Arc::new(move || wake())) {
             Ok(c) => {
-                let state = c.state();
+                let mut state = c.state();
+                // Not for a trial with a folder of its own: the browsers go on with the real one.
+                if let Some(Err(e)) = usual.then(|| connect(&dir)) {
+                    let e = format!("Your browsers could not be told about EyeDM: {e}");
+                    state["link"] = state["link"].as_str().map_or(e, Into::into).into();
+                }
                 let _ = CORE.set(c);
                 state
             }
