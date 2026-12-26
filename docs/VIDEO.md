@@ -68,6 +68,12 @@ Undecided windows at exit: lost is acceptable, nothing was cancelled in the brow
 - Programs: `yt-dlp.exe` from `tools\` beside EyeDM.exe only. `ffmpeg.exe`: `tools\`, then
   absolute PATH folders, links resolved. Node for YouTube's scripts: `%ProgramFiles%\nodejs\node.exe`
   if present. Never the current folder. A path for each can be given for tests.
+- Mac: `ffmpeg` is beside our program; `yt-dlp` is a link in the data folder's `tools/`, then Homebrew's and PATH.
+  The app carries yt-dlp's folder build as an archive (the single file takes up to 40 s to start) and unpacks it
+  into `tools/yt-dlp-VERSION/` when the first video needs it, or when the app has a newer one. That build cannot
+  update itself, so "Update" fetches the project's newest archive and compares its checksum (`mac/bundled.rs`).
+- `scripts/build-ffmpeg.sh` builds ffmpeg with only the readers and writers of `join.rs`, no network, no
+  conversion: 8 MB. A new container or codec in `join.rs` has to be added there too.
 - A job object with kill-on-close holds the tree, the process put in it before it runs. Stop, delete,
   exit and a crash of EyeDM end all of it, and the next start waits until it is gone. No windows.
 - Formats that are plain files (http/https, no cookies, no fragments, no DRM, only everyday headers) are

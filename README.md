@@ -116,11 +116,7 @@ Browsers do not let a program do this by itself. EyeDM shows the steps the first
 **EyeDM > Connect Your Browser**: turn on **Developer mode** on the browser's extensions page, and drag the add-on's
 folder onto it.
 
-**3. For videos** (optional)
-
-```sh
-brew install yt-dlp ffmpeg
-```
+The programs for videos and torrents come with the app. For YouTube, [Node.js](https://nodejs.org/) helps, but is optional.
 
 <details>
 <summary>Updating, removing and the keychain question</summary>
@@ -137,8 +133,8 @@ brew install yt-dlp ffmpeg
 
 1. Download `EyeDM-Setup.exe` and run it. It needs no administrator rights.
 2. In EyeDM, open **Menu > Options > Browsers** and follow the steps there to add the browser add-on.
-3. For videos in higher qualities, install [ffmpeg](https://ffmpeg.org/). For YouTube,
-   [Node.js](https://nodejs.org/) helps too. Both are optional.
+
+The programs for videos and torrents come with it. For YouTube, [Node.js](https://nodejs.org/) helps, but is optional.
 
 > [!NOTE]
 > The installer is not signed, so Windows may show a "Windows protected your PC" warning; you can compare the file with
@@ -228,8 +224,10 @@ You need [Rust](https://rustup.rs/) and Xcode's command line tools with Swift 6 
 ```sh
 git clone https://github.com/hmzi67/eyeDM.git
 cd eyeDM
-scripts/build-aria2.sh   # for torrents, once
-mac/build.sh             # makes dist/EyeDM.app
+scripts/build-aria2.sh         # for torrents, once
+scripts/build-ffmpeg.sh        # for videos, once
+scripts/get-yt-dlp-mac.sh      # for videos, once
+mac/build.sh                   # makes dist/EyeDM.app
 mac/install.sh
 ```
 
@@ -251,9 +249,9 @@ EyeDM is based on [Tidepull](https://github.com/SarmadRazaq/tidepull) by SarmadR
 [MIT licence](LICENSE).
 
 The libraries it uses are listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt)
-(for the Mac: [mac/THIRD-PARTY-LICENSES.txt](mac/THIRD-PARTY-LICENSES.txt)). The Windows installer also carries an
-unchanged `yt-dlp.exe`, a separate program under the GPL version 3 or later; see
-[scripts/yt-dlp-licence.txt](scripts/yt-dlp-licence.txt). Both apps carry `aria2c`, a separate program under the GPL
-version 2 or later; see [scripts/aria2-licence.txt](scripts/aria2-licence.txt). Its source is attached to each release.
+(for the Mac: [mac/THIRD-PARTY-LICENSES.txt](mac/THIRD-PARTY-LICENSES.txt)). Both apps carry three separate programs:
+`yt-dlp`, unchanged, under the GPL version 3 or later ([details](scripts/yt-dlp-licence.txt)); `aria2c` under the GPL
+version 2 or later ([details](scripts/aria2-licence.txt)); and `ffmpeg` under the LGPL version 2.1 or later
+([details](scripts/ffmpeg-licence.txt)). The source of the last two is attached to each release.
 
-EyeDM is not connected with any other download manager, with yt-dlp or aria2, or with the other projects of the same name.
+EyeDM is not connected with any other download manager, with yt-dlp, aria2 or FFmpeg, or with the other projects of the same name.

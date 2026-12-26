@@ -65,7 +65,7 @@ private struct OptionsForm: View {
                 .onChange(of: theme) { Theme.apply() }
             }
             Section("Videos") {
-                Text("Videos need yt-dlp, and most qualities also ffmpeg. They are looked for in EyeDM’s tools folder, in Homebrew’s, and in PATH.")
+                Text("Videos from streaming sites come through yt-dlp, which is part of EyeDM. If a site stops working, an update often helps.")
                     .foregroundStyle(.secondary)
                 HStack {
                     Button("Open Tools Folder") { Self.openTools() }

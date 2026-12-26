@@ -1,21 +1,22 @@
 yt-dlp, the program in this folder
 ==================================
 
-yt-dlp.exe is a separate program. It is not part of EyeDM and was not written by its makers.
+yt-dlp (on Windows yt-dlp.exe) is a separate program. It is not part of EyeDM and was not written by its makers.
 EyeDM starts it as a program of its own to get videos from streaming sites. The file is the
 one published by the yt-dlp project, unchanged. It can later update itself.
 
 Project:   https://github.com/yt-dlp/yt-dlp
-Version:   2026.12.12, as put here by Setup
+Version:   2026.12.12, as put here by Setup or the app
 Download:  https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12
 Source:    https://github.com/yt-dlp/yt-dlp/tree/2026.12.12
            (also as yt-dlp.tar.gz on the download page)
-SHA-256:   4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6
+SHA-256:   4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6 (yt-dlp.exe)
+           29148ce37b511c90c7df1972b0c42746b20eef22dfc307224a1364ca3b5e1991 (yt-dlp_macos.zip)
 
 Licence
 -------
 The source code of yt-dlp itself is released into the public domain with the Unlicense
-(https://unlicense.org). yt-dlp.exe also contains parts of other projects, some of them under the
+(https://unlicense.org). The program also contains parts of other projects, some of them under the
 GNU General Public License, version 3 or later. The program as a whole is therefore under the
 GNU General Public License, version 3 or later; its text follows below. The other parts and their
 licences are listed by the project:
@@ -23,7 +24,7 @@ https://github.com/yt-dlp/yt-dlp/blob/2026.12.12/THIRD_PARTY_LICENSES.txt
 
 There is no warranty, to the extent permitted by law.
 
-You may delete yt-dlp.exe; EyeDM then works without videos from streaming sites.
+You may delete yt-dlp; EyeDM then works without videos from streaming sites.
 
 ----------------------------------------------------------------------------------------------
 

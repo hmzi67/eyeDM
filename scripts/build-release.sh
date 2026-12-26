@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds dist/EyeDM-Setup.exe and dist/SHA256SUMS.txt. Run in Git Bash; needs cargo and
-# in tools/ yt-dlp.exe (version and checksum: scripts/yt-dlp-licence.txt) and aria2c.exe
-# (scripts/get-aria2.sh). Overrides, for trying it out: CARGO_TARGET_DIR, DIST, YTDLP, ARIA2C.
+# in tools/ yt-dlp.exe (version and checksum: scripts/yt-dlp-licence.txt), aria2c.exe
+# (scripts/get-aria2.sh) and ffmpeg.exe (scripts/build-ffmpeg.sh windows). Overrides, for trying
+# it out: CARGO_TARGET_DIR, DIST, YTDLP, ARIA2C, FFMPEG.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(pwd -W 2>/dev/null || pwd)
@@ -25,6 +26,9 @@ aria2c="${ARIA2C:-$root/tools/aria2c.exe}"
 aria2c_sha=be2099c214f63a3cb4954b09a0becd6e2e34660b886d4c898d260febfe9d70c2
 [ -f "$aria2c" ] || { echo "$aria2c is missing: run scripts/get-aria2.sh" >&2; exit 1; }
 grep -q "$aria2c_sha" scripts/aria2-licence.txt || { echo "scripts/aria2-licence.txt is about another aria2c" >&2; exit 1; }
+# Our own build, so no fixed checksum.
+ffmpeg="${FFMPEG:-$root/tools/ffmpeg.exe}"
+[ -f "$ffmpeg" ] || { echo "$ffmpeg is missing: see CONTRIBUTING.md" >&2; exit 1; }
 
 echo "== dependencies (CONTRIBUTING.md)"
 tree=$(cargo tree --workspace --locked --target x86_64-pc-windows-gnu -e normal,build,dev --prefix none)
@@ -69,6 +73,10 @@ sha256sum --check --status <<<"$aria2c_sha *$work/files/tools/aria2c.exe" || {
     echo "$aria2c is not the expected file" >&2
     exit 1
 }
+cp "$ffmpeg" "$work/files/tools/ffmpeg.exe"
+cp scripts/ffmpeg-licence.txt "$work/files/tools/ffmpeg-licence.txt"
+"$work/files/tools/ffmpeg.exe" -v error -y -f mov -i mac/brand/opening.mov -c copy -f mp4 "$work/film.mp4"
+[ -s "$work/film.mp4" ] || { echo "$ffmpeg does not work" >&2; exit 1; }
 
 echo "== icon and version"
 "$tools" stamp "$work/files/EyeDM.exe" "$icon" "$version" "EyeDM" EyeDM.exe

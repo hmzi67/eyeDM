@@ -50,7 +50,8 @@ After changing `Cargo.lock`, run `node scripts/third-party-licences.mjs`.
 ## The installer
 
 Put the `yt-dlp.exe` named in `scripts/yt-dlp-licence.txt` into a folder `tools`, then run this in Git Bash (the first line gets
-`aria2c.exe`, for torrents):
+`aria2c.exe`, for torrents). `ffmpeg.exe` is built on Linux with mingw-w64 by `scripts/build-ffmpeg.sh windows`; or
+take it from `ffmpeg-windows` on the page of a [build](https://github.com/hmzi67/eyeDM/actions).
 
 ```sh
 bash scripts/get-aria2.sh

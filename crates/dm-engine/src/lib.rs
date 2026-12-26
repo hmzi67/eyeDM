@@ -5,6 +5,9 @@
 )]
 
 mod assemble;
+#[cfg(target_os = "macos")]
+#[path = "mac/bundled.rs"]
+mod bundled;
 mod digest;
 mod download;
 mod dpapi;

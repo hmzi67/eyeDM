@@ -43,12 +43,12 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --locked --no-fail-fast -p dm-api -p dm-engine -p dm-host -p dm-mac
       - uses: actions/cache@v5
-        id: aria2
+        id: tools
         with:
           path: tools
-          key: aria2-${{ matrix.arch }}-${{ hashFiles('scripts/build-aria2.sh') }}
-      - if: steps.aria2.outputs.cache-hit != 'true'
-        run: scripts/build-aria2.sh
+          key: tools-${{ matrix.arch }}-${{ hashFiles('scripts/build-aria2.sh', 'scripts/build-ffmpeg.sh', 'scripts/get-yt-dlp-mac.sh', 'scripts/yt-dlp-licence.txt') }}
+      - if: steps.tools.outputs.cache-hit != 'true'
+        run: scripts/get-yt-dlp-mac.sh && scripts/build-aria2.sh && scripts/build-ffmpeg.sh
       - name: A real torrent, on this computer only
         run: EYEDM_ARIA2C="$PWD/tools/aria2c" cargo test --locked -p dm-engine --test torrent -- --ignored
       - run: mac/build.sh
@@ -60,10 +60,14 @@ jobs:
           hdiutil detach -quiet "$RUNNER_TEMP/dmg"
           app=/Applications/EyeDM.app/Contents/MacOS
           codesign --verify --strict /Applications/EyeDM.app
-          for f in EyeDM eyedm-host aria2c; do
+          for f in EyeDM eyedm-host aria2c ffmpeg; do
             [ "$(lipo -archs "$app/$f")" = ${{ matrix.arch }} ]
           done
           "$app/aria2c" --version | grep '^aria2 version'
+          "$app/ffmpeg" -v error -f mov -i mac/brand/opening.mov -c copy -f mp4 "$RUNNER_TEMP/film.mp4"
+          [ -s "$RUNNER_TEMP/film.mp4" ]
+          ditto -x -k /Applications/EyeDM.app/Contents/Resources/yt-dlp-*.zip "$RUNNER_TEMP/yt-dlp"
+          "$RUNNER_TEMP/yt-dlp/yt-dlp_macos" --version
           # The first start alone connects it with the browsers.
           chrome="$HOME/Library/Application Support/Google/Chrome"
           mkdir -p "$chrome"
@@ -84,12 +88,34 @@ jobs:
       - if: matrix.arch == 'arm64'
         uses: actions/upload-artifact@v7
         with:
-          name: aria2-source
-          path: tools/aria2-*.tar.xz
+          name: sources
+          path: tools/*.tar.xz
+          if-no-files-found: error
+
+  ffmpeg-windows:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v5
+        id: ffmpeg
+        with:
+          path: tools
+          key: ffmpeg-windows-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+      - if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends gcc-mingw-w64-x86-64
+          scripts/build-ffmpeg.sh windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-windows
+          path: tools/ffmpeg.exe
           if-no-files-found: error
 
   windows:
-    needs: version
+    needs: ffmpeg-windows
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -101,11 +127,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffmpeg-windows
+          path: tools
       - name: Get yt-dlp
         # build-release.sh compares its checksum.
         run: |
           version=$(sed -n 's/^Version: *\([0-9.]*\),.*/\1/p' scripts/yt-dlp-licence.txt)
-          mkdir tools
+          mkdir -p tools
           curl -fL --retry 3 -o tools/yt-dlp.exe "https://github.com/yt-dlp/yt-dlp/releases/download/$version/yt-dlp.exe"
       - run: bash scripts/get-aria2.sh
       - run: bash scripts/build-release.sh
@@ -150,7 +180,8 @@ jobs:
           path: files
           merge-multiple: true
       - name: Checksums
-        run: cd files && sha256sum -- * | tee SHA256SUMS.txt
+        # ffmpeg.exe was only for the installer.
+        run: cd files && rm ffmpeg.exe && sha256sum -- * | tee SHA256SUMS.txt
       - name: Publish
         if: github.ref == 'refs/heads/main'
         env:

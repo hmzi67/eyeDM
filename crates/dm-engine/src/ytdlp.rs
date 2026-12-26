@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 const MAX_JSON: usize = 32 << 20;
 const PROBE_LIMIT: Duration = Duration::from_secs(90);
 const UPDATE_LIMIT: Duration = Duration::from_secs(300);
+/// 55 MB, perhaps over a slow line.
+#[cfg(target_os = "macos")]
+const FETCH_LIMIT: Duration = Duration::from_secs(1800);
 const MAX_LINE: usize = 4096;
 const MAX_ERRORS: usize = 12;
 const MAX_TEXT: usize = 120;
@@ -58,11 +61,14 @@ pub const USUAL: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local
 #[cfg(not(windows))]
 impl Tools {
     /// Our own copies are in the data folder: a program that replaces a file in EyeDM.app
-    /// would break its signature.
+    /// would break its signature. ffmpeg never does, and is beside our program.
     pub fn find(cfg: &VideoTools) -> Result<Tools, EngineError> {
         let own = dm_api::browser::default_data_dir().join("tools");
         let path = std::env::var_os("PATH").unwrap_or_default();
+        let me = std::env::current_exe().ok();
+        let beside = me.as_deref().and_then(Path::parent);
         let dirs: Vec<PathBuf> = std::iter::once(own)
+            .chain(beside.map(Path::to_path_buf))
             .chain(USUAL.map(PathBuf::from))
             .chain(std::env::split_paths(&path).filter(|p| local_dir(p)))
             .collect();
@@ -73,11 +79,20 @@ impl Tools {
             }
             None => dirs.iter().find_map(|d| real_file(&d.join(name))),
         };
+        let mut seeded = Ok(());
         if cfg.yt_dlp.is_none() {
             repair(&dirs[0].join("yt-dlp"));
+            #[cfg(target_os = "macos")]
+            if let Some(contents) = beside.and_then(Path::parent) {
+                seeded = crate::bundled::seed(&contents.join("Resources"), &dirs[0]);
+            }
         }
+        let yt_dlp = find(&cfg.yt_dlp, "yt-dlp").ok_or_else(|| match seeded {
+            Err(e) => disk_err(&e),
+            Ok(()) => VideoError::ToolMissing.into_error(),
+        })?;
         Ok(Tools {
-            yt_dlp: find(&cfg.yt_dlp, "yt-dlp").ok_or(VideoError::ToolMissing.into_error())?,
+            yt_dlp,
             ffmpeg: find(&cfg.ffmpeg, "ffmpeg"),
             node: find(&cfg.node, "node"),
         })
@@ -859,17 +874,29 @@ pub fn probe(
 
 /// Lets yt-dlp replace itself and returns the version that is there afterwards.
 pub fn update(env: &Env, work: &Work, cancel: &AtomicBool) -> Result<String, EngineError> {
-    let t = Tools::find(&env.video)?;
-    let run = |args: &[&str], limit, grace| {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut t = Tools::find(&env.video)?;
+    let run = |t: &Tools, args: &[&str], limit, grace| {
         let mut c = Config::default();
         c.network(env)?;
         work.prepare(&|| cancel.load(Ordering::Acquire))?;
-        let r = spawn(&t, args, c, work).and_then(|r| collect(r, limit, grace, cancel));
+        let r = spawn(t, args, c, work).and_then(|r| collect(r, limit, grace, cancel));
         let _ = work.clean();
         r
     };
+    #[cfg(target_os = "macos")]
+    if crate::bundled::is_folder(&t.yt_dlp) {
+        update_folder(env, work, cancel)?;
+        t = Tools::find(&env.video)?;
+        return version(&run(
+            &t,
+            &["--no-update", "--version"],
+            PROBE_LIMIT,
+            Duration::ZERO,
+        )?);
+    }
     // It leaves a command behind that deletes the old program after some seconds.
-    let done = run(&["--update"], UPDATE_LIMIT, Duration::from_secs(10));
+    let done = run(&t, &["--update"], UPDATE_LIMIT, Duration::from_secs(10));
     repair(&t.yt_dlp);
     if t.yt_dlp.exists() {
         let _ = store::remove_if_there(&with_suffix(&t.yt_dlp, ".old"));
@@ -878,14 +905,57 @@ pub fn update(env: &Env, work: &Work, cancel: &AtomicBool) -> Result<String, Eng
     if done.code != 0 {
         return Err(done.errors.fault().error);
     }
-    let v = run(&["--no-update", "--version"], PROBE_LIMIT, Duration::ZERO)?;
-    let text = v.stdout.unwrap_or_default();
-    let text = String::from_utf8_lossy(&text).trim().to_string();
+    version(&run(
+        &t,
+        &["--no-update", "--version"],
+        PROBE_LIMIT,
+        Duration::ZERO,
+    )?)
+}
+
+fn version(v: &Output) -> Result<String, EngineError> {
+    let text = v.stdout.as_deref().unwrap_or_default();
+    let text = String::from_utf8_lossy(text).trim().to_string();
     let ok = |c: char| c.is_ascii_alphanumeric() || ".-_@".contains(c);
     match v.code == 0 && !text.is_empty() && text.len() <= 60 && text.chars().all(ok) {
         true => Ok(text),
         false => Err(VideoError::Failed("the updated yt-dlp does not run".into()).into_error()),
     }
+}
+
+/// With the system's curl, which like yt-dlp gets the proxy where nobody else can read it.
+#[cfg(target_os = "macos")]
+fn update_folder(env: &Env, work: &Work, cancel: &AtomicBool) -> Result<(), EngineError> {
+    let link = match &env.video.yt_dlp {
+        Some(p) => p.clone(),
+        None => dm_api::browser::default_data_dir().join("tools/yt-dlp"),
+    };
+    work.prepare(&|| cancel.load(Ordering::Acquire))?;
+    let proxy = env.proxy().map(|p| proxy_url(&p)).unwrap_or_default();
+    let curl = |more: &[&str]| {
+        let mut a = vec![
+            "-q", "-fsSL", "--proto", "=https", "--retry", "2", "-K", "-",
+        ];
+        a.extend(["--connect-timeout", "30", "--speed-time", "60"]);
+        a.extend(more);
+        let a: Vec<OsString> = a.into_iter().map(Into::into).collect();
+        let input = format!("proxy = \"{proxy}\"\n").into_bytes();
+        let vars = environment(&work.tmp());
+        let run = proc::spawn(Path::new("/usr/bin/curl"), &a, work.0, &vars, input);
+        let o = collect(
+            run.map_err(|e| disk_err(&e))?,
+            FETCH_LIMIT,
+            Duration::ZERO,
+            cancel,
+        )?;
+        match o.code {
+            0 => Ok(String::from_utf8_lossy(&o.stdout.unwrap_or_default()).into_owned()),
+            _ => Err(o.errors.fault().error),
+        }
+    };
+    let r = crate::bundled::update(&link, work.0, &curl);
+    let _ = work.clean();
+    r
 }
 
 #[cfg(test)]

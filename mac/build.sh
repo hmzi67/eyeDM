@@ -31,6 +31,25 @@ elif [ -n "${CI:-}" ]; then
 else
     echo "Without tools/aria2c (scripts/build-aria2.sh) this copy cannot download torrents."
 fi
+if [ -x tools/ffmpeg ]; then
+    cp tools/ffmpeg "$app.new/Contents/MacOS/"
+    codesign --force --sign - "$app.new/Contents/MacOS/ffmpeg"
+    cp scripts/ffmpeg-licence.txt "$app.new/Contents/Resources/"
+elif [ -n "${CI:-}" ]; then
+    echo "tools/ffmpeg is missing; scripts/build-ffmpeg.sh makes it" >&2
+    exit 1
+else
+    echo "Without tools/ffmpeg (scripts/build-ffmpeg.sh) this copy cannot join picture and sound."
+fi
+if ls tools/yt-dlp-*.zip >/dev/null 2>&1; then
+    # Stays an archive: see dm-engine/src/mac/bundled.rs.
+    cp tools/yt-dlp-*.zip scripts/yt-dlp-licence.txt "$app.new/Contents/Resources/"
+elif [ -n "${CI:-}" ]; then
+    echo "tools/yt-dlp-VERSION.zip is missing; scripts/get-yt-dlp-mac.sh gets it" >&2
+    exit 1
+else
+    echo "Without yt-dlp (scripts/get-yt-dlp-mac.sh) this copy cannot get videos from streaming sites."
+fi
 sed "s/VERSION/$version/; s/MINIMUM/$MACOSX_DEPLOYMENT_TARGET/" mac/Info.plist >"$app.new/Contents/Info.plist"
 cp LICENSE mac/THIRD-PARTY-LICENSES.txt scripts/aria2-licence.txt mac/brand/*.mov mac/brand/eye-*.png "$app.new/Contents/Resources/"
 cp -R extension "$app.new/Contents/Resources/extension"

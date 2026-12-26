@@ -2082,3 +2082,32 @@ fn what_cannot_be_recorded() {
         failed(VideoError::Failed("the broadcast is over".into()))
     );
 }
+
+/// `EYEDM_YTDLP_ZIP=tools/yt-dlp-....zip`, the project's own archive for the Mac.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "gets 55 MB from the internet"]
+fn a_real_update_of_the_folder() {
+    let v = Video::new(json!({}));
+    v.r.close();
+    let old = v.tools().join("yt-dlp-2026.1.1");
+    let zip = std::env::var_os("EYEDM_YTDLP_ZIP").expect("EYEDM_YTDLP_ZIP");
+    let mut c = std::process::Command::new("/usr/bin/ditto");
+    let c = c.args(["-x", "-k"]).args([zip, old.clone().into()]);
+    assert!(c.status().unwrap().success());
+    let link = v.tools().join(YT_DLP);
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("yt-dlp-2026.1.1/yt-dlp_macos", &link).unwrap();
+    v.r.open();
+    let from = v.r.mark();
+    v.r.send(Command::UpdateVideoTool(RequestId(902)));
+    let new = v.r.wait_for(from, Duration::from_secs(900), |e| match e {
+        Event::VideoToolUpdated { result, .. } => Some(result.clone()),
+        _ => None,
+    });
+    let new = new.expect("in time").unwrap();
+    assert!(fs::read_link(&link)
+        .unwrap()
+        .starts_with(format!("yt-dlp-{new}")));
+    assert!(!old.exists());
+}

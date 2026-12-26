@@ -26,6 +26,8 @@ pub const HOST_EXE: &str = "eyedm-host.exe";
 pub const YTDLP: &str = r"tools\yt-dlp.exe";
 /// Downloads torrents. Another program of its own.
 pub const ARIA2C: &str = r"tools\aria2c.exe";
+/// Joins picture and sound. One more.
+pub const FFMPEG: &str = r"tools\ffmpeg.exe";
 pub const UNINSTALL_EXE: &str = "Uninstall.exe";
 pub const HOST_NAME: &str = "com.eyedm.host";
 pub const EXTENSION_ID: &str = "clpjlmjhljigfionkipgjlipjngpiggg";
