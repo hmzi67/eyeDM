@@ -619,7 +619,7 @@ fn the_real_program() {
 
     t.r.settings(|s| s.speed_limit = Some(600_000));
     let id = t.try_add(t.item(&i, &[])).unwrap();
-    t.r.until("some data", || t.r.downloaded(id) > 1_000_000);
+    t.r.until("some data", || t.r.downloaded(id) > 4_200_000);
     t.r.stop(id);
     let had = t.r.info(id).downloaded;
     t.r.close();
@@ -628,7 +628,8 @@ fn the_real_program() {
     t.r.send(Command::Resume(vec![id]));
     t.r.until("where it was", || {
         let n = t.r.downloaded(id);
-        assert!(n == 0 || n + 1_500_000 > had, "{n} after {had}");
+        // It notes what it has every five seconds, here 3 MB, and is killed in between.
+        assert!(n == 0 || n + 3_600_000 > had, "{n} after {had}");
         n > had
     });
     t.r.settings(|_| {});
