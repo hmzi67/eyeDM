@@ -109,6 +109,9 @@ with Chrome, Edge and Brave; there is nothing to type in Terminal.
 > The app is not notarised by Apple, so macOS refuses it the first time. If you trust this copy, open
 > **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. If not,
 > [build the app yourself](#build-on-a-mac).
+>
+> If macOS still blocks it after that, or the browser cannot reach it, run this in Terminal:
+> `xattr -dr com.apple.quarantine /Applications/EyeDM.app`
 
 **2. Add the browser add-on**
 
