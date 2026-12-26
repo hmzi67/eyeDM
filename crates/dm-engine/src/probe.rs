@@ -41,7 +41,8 @@ pub fn probe(
         .map_err(|e| match e {
             HttpError::Transient(e) | HttpError::Fatal(e) => e,
             HttpError::ProxyAuth => EngineError::Http { status: 407 },
-        })?;
+        })
+        .inspect_err(|e| dm_api::browser::note(e, url.as_str()))?;
         let (size, resumable) = match judge(&asked, &r.head) {
             Verdict::Begin { size, resumable } => (size, resumable),
             Verdict::WithoutRange => {

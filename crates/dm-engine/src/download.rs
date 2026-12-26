@@ -530,6 +530,7 @@ impl Run {
             return None;
         }
         if f.fatal {
+            dm_api::browser::note(&f.error, &lock(&self.shared.core).rec.url);
             return Some(Outcome::Failed(f.error));
         }
         let single = lock(&self.shared.core).rec.resumable == Some(false);

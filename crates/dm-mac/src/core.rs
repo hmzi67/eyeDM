@@ -2,7 +2,7 @@
 //! itself: what the browser hands over only becomes an offer, about which the app asks.
 use crate::hint::{matches, problem, Hint, Match};
 use crate::{format, listen, model, urls};
-use dm_api::browser::{parse, Item, Message, CLOSING, REFUSED, TAKEN};
+use dm_api::browser::{left_to_it, parse, Item, Message, CLOSING, REFUSED, TAKEN};
 use dm_api::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -971,6 +971,7 @@ impl Core {
             return REFUSED;
         }
         match m {
+            Message::Add(v) if left_to_it(&v) => return REFUSED,
             Message::Ping => return TAKEN,
             Message::Open => n.out.push(json!({ "t": "open" })),
             Message::Add(v) => n.offer_files(v, true),

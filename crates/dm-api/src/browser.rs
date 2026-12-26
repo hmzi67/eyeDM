@@ -1,8 +1,10 @@
 //! What the browser add-on's host and the program say to each other; see docs/BROWSER.md.
 //! Both ends check every message with `parse`: any program of this user can send one.
-use crate::{RequestSpec, Secret, SiteCookies, VideoPage};
+use crate::{EngineError, RequestSpec, Secret, SiteCookies, VideoPage};
 use serde::Deserialize;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use url::Url;
 
 /// `dwData` of the WM_COPYDATA that carries a message.
@@ -70,6 +72,27 @@ pub struct Item {
     pub mime: Option<String>,
     pub size: Option<u64>,
 }
+/// Sites that give files to real browsers only.
+// shortcut: forgotten when the program ends, save them if the first try after a start annoys.
+static LEFT: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// After such an error the browser keeps the downloads of the site this address, the one the
+/// browser knows, belongs to.
+pub fn note(e: &EngineError, url: &str) {
+    if let (EngineError::BrowserOnly, Some(h)) = (e, host(url)) {
+        LEFT.lock().unwrap_or_else(|e| e.into_inner()).insert(h);
+    }
+}
+/// Whether the browser has to do all of these itself.
+pub fn left_to_it(items: &[Item]) -> bool {
+    let l = LEFT.lock().unwrap_or_else(|e| e.into_inner());
+    let left = |i: &Item| host(&i.request.url).is_some_and(|h| l.contains(&h));
+    items.iter().all(left)
+}
+fn host(url: &str) -> Option<String> {
+    Some(Url::parse(url).ok()?.host_str()?.into())
+}
+
 #[derive(Clone, Debug)]
 pub enum Message {
     Ping,
@@ -227,6 +250,19 @@ mod tests {
         assert_eq!((i.size, i.request.cookies.len()), (Some(12), 1));
         assert_eq!(i.request.cookies[0].header.0, "a=b; c=d");
         assert!(!format!("{v:?}").contains("a=b"));
+    }
+    #[test]
+    fn sites_left_to_the_browser() {
+        let v = |s: &str| add(s).unwrap();
+        let both = r#"[{"url":"https://left.test/a"},{"url":"https://other.test/a"}]"#;
+        assert!(!left_to_it(&v(r#"[{"url":"https://left.test/a"}]"#)));
+        let left = "https://left.test/x";
+        note(&EngineError::Http { status: 403 }, left);
+        assert!(!left_to_it(&v(r#"[{"url":"https://left.test/a"}]"#)));
+        note(&EngineError::BrowserOnly, left);
+        assert!(left_to_it(&v(r#"[{"url":"https://left.test/a"}]"#)));
+        assert!(!left_to_it(&v(r#"[{"url":"https://not.left.test/a"}]"#)));
+        assert!(!left_to_it(&v(both)));
     }
     #[test]
     fn only_the_address_is_needed() {

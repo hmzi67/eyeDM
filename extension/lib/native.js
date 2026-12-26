@@ -84,7 +84,7 @@ export function explain(error) {
     case 'no_answer':
       return ['EyeDM did not answer', 'Open the app and try again. Your browser downloads files itself meanwhile.'];
     case 'refused':
-      return ['EyeDM did not take the download', 'Check the app for a message.'];
+      return ['EyeDM did not take the download', 'Some sites give files to your browser only: click the link on the page instead. Otherwise check the app for a message.'];
     default:
       return ['Could not talk to EyeDM', 'Start the app again. If that does not help, install it again.'];
   }

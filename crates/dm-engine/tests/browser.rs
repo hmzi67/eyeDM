@@ -77,6 +77,48 @@ fn every_request_carries_them() {
     assert!(last.user_agent.unwrap().starts_with("EyeDM/"));
 }
 
+/// Cloudflare's check for a real browser is no expired link, and asking again does not help.
+#[test]
+fn only_browsers() {
+    let r = Rig::new();
+    let left = |u: &str| {
+        let m = format!(r#"{{"v":1,"type":"add","items":[{{"url":"{u}"}}]}}"#);
+        match dm_api::browser::parse(m.as_bytes()) {
+            Some(dm_api::browser::Message::Add(v)) => dm_api::browser::left_to_it(&v),
+            _ => panic!(),
+        }
+    };
+    // Asked of a third connection only: the others get the file, and nothing is noted.
+    let mut f = Resource::new(4_000_000, 1);
+    f.throttle = Some(1_000_000);
+    f.browsers_only = Some(2);
+    r.server.set("/f", f);
+    let id = r.add(from_browser(&r, "/f", "f.bin"));
+    r.complete(0, id);
+    r.check("f.bin", 1, 4_000_000);
+    assert!(r.server.log().len() > 1);
+    assert!(!left(&r.server.url("/f")));
+
+    // The browser knows the address before the redirect.
+    r.server.edit("/f", |f| f.browsers_only = Some(0));
+    let mut to = Resource::new(0, 1);
+    to.redirect = Some((302, r.server.url("/f")));
+    r.server.set("/r", to);
+    let mut a = from_browser(&r, "/r", "r.bin");
+    a.request.url = a.request.url.replace("127.0.0.1", "localhost");
+    let from = a.request.url.clone();
+    let e = r.probe(a.request.clone()).unwrap_err();
+    assert_eq!(e, EngineError::BrowserOnly);
+    assert!(left(&from) && !left(&r.server.url("/f")));
+
+    r.server.clear_log();
+    let mark = r.mark();
+    let id = r.add(from_browser(&r, "/f", "g.bin"));
+    assert_eq!(r.failed(mark, id), EngineError::BrowserOnly);
+    assert_eq!(r.server.log().len(), 1);
+    assert!(left(&r.server.url("/f")));
+}
+
 #[test]
 fn restart_and_resume() {
     let r = Rig::new();

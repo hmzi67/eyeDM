@@ -210,6 +210,25 @@ fn undecided_downloads_are_kept_when_the_app_closes() {
     e.shutdown();
 }
 
+/// Once a site has shown that it checks for a real browser, the browser keeps its files.
+#[test]
+fn only_browsers() {
+    let r = Rig::new("only");
+    let mut f = Resource::new(1000, 1);
+    f.browsers_only = Some(0);
+    r.server.set("/f.jpg", f);
+    // By this name, as the other tests go on using the number.
+    let url = r.server.url("/f.jpg").replace("127.0.0.1", "localhost");
+    assert_eq!(r.hand_over(std::slice::from_ref(&url)), TAKEN);
+    let token = r.wait(|v| v["t"] == "offer")["files"][0]["token"].clone();
+    assert!(r.run(json!({ "c": "probe", "token": token })));
+    let p = r.wait(|v| v["t"] == "probed");
+    let note = p["note"].as_str().unwrap();
+    assert!(note.contains("files to browsers only"), "{note}");
+    assert_eq!(r.hand_over(&[url]), REFUSED);
+    assert_eq!(r.hand_over(&[r.server.url("/other")]), TAKEN);
+}
+
 #[test]
 fn what_is_offered() {
     let r = Rig::new("offers");

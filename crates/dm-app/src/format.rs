@@ -175,6 +175,7 @@ pub fn error(e: &EngineError) -> String {
             500..=599 => format!("the server has a problem ({status}). Try again later."),
             _ => format!("the server answered with code {status}."),
         },
+        BrowserOnly => "this site gives files to browsers only. Download it in your browser again: EyeDM will leave it to the browser.".into(),
         AuthRequired => "the server asks for a user name and password.".into(),
         Protocol(s) => format!("the server sent an unexpected answer ({s})."),
         RemoteChanged => "the file on the server has changed since the download began.".into(),

@@ -94,6 +94,8 @@ pub struct Resource {
     pub user_agent: Option<String>,
     /// 403 unless the Referer starts like this.
     pub referer: Option<String>,
+    /// 403 the way Cloudflare asks for a real browser, once this many connections are open.
+    pub browsers_only: Option<usize>,
     /// Raw Set-Cookie value.
     pub set_cookie: Option<String>,
     /// Answer 405 to anything else.
@@ -137,6 +139,7 @@ impl Resource {
             cookie: None,
             user_agent: None,
             referer: None,
+            browsers_only: None,
             set_cookie: None,
             method: None,
             bytes: None,
@@ -641,6 +644,9 @@ fn respond(s: &Shared, c: &mut TcpStream, r: &Req) -> io::Result<()> {
         *n
     };
     let _counted = Counted(s, path.clone());
+    if res.browsers_only.is_some_and(|n| now > n) {
+        return simple(c, 403, "cf-mitigated: challenge\r\n", "Just a moment...\n");
+    }
     if let Some((max, status, after)) = res.max_connections {
         if now > max {
             return simple(c, status, &retry(after), "too many\n");

@@ -67,7 +67,9 @@ line, to a log or to a file in the clear.
 - An `add` with the address of a YouTube video opens the "Download a video" window too. Among
   several items such addresses are left out, and the window says so.
 - There is one such window per page address and set of streams; for YouTube, per video.
-- `refused` also means that more than 2,000 items are waiting.
+- `refused` also means that more than 2,000 items are waiting, or that all items are of sites that
+  check for a real browser (Cloudflare's `cf-mitigated: challenge`). EyeDM never works around that
+  check: it remembers the site until it ends, and the browser downloads the file itself.
 - The host answers every message within 10 seconds, with `no_answer` if the app has not taken it
   by then. The add-on waits 12.
 - Whatever the app has taken and the user has not decided about when the app ends (Exit, setup,

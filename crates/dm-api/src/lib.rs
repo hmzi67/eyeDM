@@ -524,7 +524,11 @@ pub enum EngineError {
     Timeout,
     Disconnected,
     TooManyRedirects,
-    Http { status: u16 },
+    Http {
+        status: u16,
+    },
+    /// The site first checks that a real browser asks. Never worked around.
+    BrowserOnly,
     AuthRequired,
     Protocol(String),
     RemoteChanged,

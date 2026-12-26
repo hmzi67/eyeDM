@@ -261,6 +261,13 @@ test('menu: link, linked picture, video', async () => {
   r = await during(() => menu({ menuItemId: 'one', mediaType: 'video', srcUrl: 'blob:http://x/1' }));
   assert.equal(r.adds.length, 0);
 });
+test('menu, refused by the app: the browser downloads it, once', async () => {
+  L.setMode({ kind: 'refuse', error: 'refused' });
+  const r = await during(() => menu({ menuItemId: 'one', linkUrl: `${site.base}/f/left.zip` }));
+  assert.equal(r.adds.length, 1);
+  assert.deepEqual(r.files, ['left.zip']);
+  assert.equal(await swEval('chrome.action.getBadgeText({})'), '');
+});
 test('link list: shows page data as text, filters, sends what is ticked', async () => {
   const before = (await b.targets()).map((x) => x.targetId);
   await menu({ menuItemId: 'all' });

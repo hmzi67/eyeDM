@@ -6,7 +6,7 @@ use crate::app::app;
 pub use crate::hint::Hint;
 use crate::urls;
 use crate::win32::dialog::Show;
-use dm_api::browser::{parse, Item, Message, REFUSED, TAKEN};
+use dm_api::browser::{left_to_it, parse, Item, Message, REFUSED, TAKEN};
 use dm_api::VideoPage;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -62,6 +62,7 @@ pub fn take(bytes: &[u8]) -> isize {
         Some(Message::Open) => Todo::Open,
         Some(Message::Video(_)) if full(1) => return REFUSED,
         Some(Message::Video(p)) => Todo::Video(p),
+        Some(Message::Add(v)) if left_to_it(&v) => return REFUSED,
         Some(Message::Add(mut v)) => {
             if full(v.len()) {
                 return REFUSED;

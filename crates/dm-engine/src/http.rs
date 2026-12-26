@@ -513,6 +513,13 @@ pub fn send(agent: &Agent, req: &Request) -> Result<Response, HttpError> {
             hops.visit(&url);
             continue;
         }
+        // Cloudflare's check for a real browser. Not ours to pass.
+        if r.headers()
+            .get("cf-mitigated")
+            .is_some_and(|v| v == "challenge")
+        {
+            return Err(HttpError::Fatal(EngineError::BrowserOnly));
+        }
         return Ok(Response {
             head: read_head(status, r.headers(), &url),
             url,

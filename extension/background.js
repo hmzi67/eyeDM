@@ -158,6 +158,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 chrome.runtime.onStartup.addListener(() => { paintBadge(); });
 
+/** What the app left to the browser. Being our own download, it is never taken over again. */
+async function byBrowser(url, tab) {
+  // In a private window it would be listed in the normal window's history.
+  if (tab?.incognito) return false;
+  return chrome.downloads.download({ url }).then(() => true, () => false);
+}
+
 // ---- Menu -----------------------------------------------------------------------------------
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -194,6 +201,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     incognito: tab?.incognito,
     subresource: url === webUrl(info.srcUrl),
   });
+  if (reply.error === 'refused' && await byBrowser(url, tab)) return;
   await warn(reply.ok ? '' : reply.error);
   // Nothing visible happened, so show the popup, which explains the problem.
   if (!reply.ok) await chrome.action.openPopup?.().catch(() => {});
@@ -219,6 +227,7 @@ async function fromPage(message, sender) {
     incognito: sender.tab.incognito,
     subresource: message.type === 'media',
   });
+  if (reply.error === 'refused' && await byBrowser(url, sender.tab)) return { ok: true };
   await warn(reply.ok ? '' : reply.error);
   if (!reply.ok && message.type === 'force') {
     // The click was stopped on the page, so the browser has to do it.
@@ -227,8 +236,7 @@ async function fromPage(message, sender) {
       hints.set(sender.tab.id, 'bypass', url);
       await chrome.tabs.update(sender.tab.id, { url });
     } else {
-      // Being our own download, it is never taken over again.
-      await chrome.downloads.download({ url });
+      await byBrowser(url, sender.tab);
     }
   }
   return { ok: reply.ok, error: reply.error };
