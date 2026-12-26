@@ -88,15 +88,21 @@ fn only_browsers() {
             _ => panic!(),
         }
     };
-    // Asked of a third connection only: the others get the file, and nothing is noted.
+    // Asked of a further connection only: the first one goes on, and nothing is noted.
     let mut f = Resource::new(4_000_000, 1);
-    f.throttle = Some(1_000_000);
-    f.browsers_only = Some(2);
+    f.throttle = Some(500_000);
+    f.browsers_only = Some(1);
     r.server.set("/f", f);
     let id = r.add(from_browser(&r, "/f", "f.bin"));
+    r.until("a further one", || r.server.log().len() > 1);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    // Not until the end: the server may count one that has just ended a moment longer.
+    r.server.edit("/f", |f| {
+        f.browsers_only = None;
+        f.throttle = None;
+    });
     r.complete(0, id);
     r.check("f.bin", 1, 4_000_000);
-    assert!(r.server.log().len() > 1);
     assert!(!left(&r.server.url("/f")));
 
     // The browser knows the address before the redirect.
