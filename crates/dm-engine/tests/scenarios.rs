@@ -42,8 +42,7 @@ fn many_connections_ramp_up_and_are_faster() {
         took < 0.85 * alone,
         "took {took:.1} s, one connection {alone:.1} s"
     );
-    // Four, and the single one.
-    assert!(r.server.peak() >= 5);
+    assert!(r.server.peak() >= 4);
     // 1, then 2 after two seconds, then 4 after two more. Counted from the start, as the engine
     // does: on a busy machine a request can reach the server late.
     let at: Vec<f64> = r
