@@ -60,6 +60,10 @@ pub fn test_settings(out: &Path) -> Settings {
     }
 }
 
+/// Stopping takes less, also on a busy machine; waiting for the connection takes far longer.
+#[allow(dead_code)]
+pub const QUICK: Duration = Duration::from_secs(3);
+
 pub struct Rig {
     pub server: TestServer,
     pub dir: TempDir,

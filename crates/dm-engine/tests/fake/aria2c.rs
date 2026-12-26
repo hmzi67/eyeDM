@@ -154,7 +154,10 @@ fn main() {
             f.seek(SeekFrom::Start(from)).unwrap();
             f.write_all(&data[from as usize..to as usize]).unwrap();
             have += to - from;
-            fs::write(&notes, have.to_string()).unwrap();
+            // Never half written, also when it is killed right now.
+            let new = format!("{top}.aria2__temp");
+            fs::write(&new, have.to_string()).unwrap();
+            fs::rename(&new, &notes).unwrap();
             say(" *** Download Progress Summary as of Thu Dec 24 09:00:00 2026 ***".into());
             let rate = (to - from) * 1000 / tick;
             say(format!(

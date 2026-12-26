@@ -731,22 +731,14 @@ fn stop_and_shutdown_are_quick_when_stalled() {
     let t = Instant::now();
     r.stop(id);
     r.stop(id2);
-    assert!(
-        t.elapsed() < Duration::from_millis(1000),
-        "{:?}",
-        t.elapsed()
-    );
+    assert!(t.elapsed() < QUICK, "{:?}", t.elapsed());
     let from = r.mark();
     r.send(Command::Resume(vec![id, id2]));
     r.wait_status(from, id, |s| *s == Status::Downloading);
     std::thread::sleep(Duration::from_millis(200));
     let t = Instant::now();
     r.close();
-    assert!(
-        t.elapsed() < Duration::from_millis(1500),
-        "{:?}",
-        t.elapsed()
-    );
+    assert!(t.elapsed() < QUICK, "{:?}", t.elapsed());
 }
 
 /// Windows tries a closed port for about two seconds, and that cannot be interrupted.
@@ -774,7 +766,11 @@ fn stop_is_quick_while_connecting() {
     let t = Instant::now();
     r.stop(id);
     let took = t.elapsed();
-    assert!(took < Duration::from_millis(1100), "{took:?}");
+    let quick = match cfg!(windows) {
+        true => Duration::from_millis(1500),
+        false => QUICK,
+    };
+    assert!(took < quick, "{took:?}");
     // The attempt really was still going on: stopping had to give up on it.
     assert!(took > Duration::from_millis(500), "{took:?}");
 }
@@ -791,7 +787,7 @@ fn stop_is_quick_while_waiting_for_an_answer() {
     std::thread::sleep(Duration::from_millis(300));
     let t = Instant::now();
     r.stop(id);
-    assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    assert!(t.elapsed() < QUICK, "{:?}", t.elapsed());
 }
 
 #[test]

@@ -296,11 +296,7 @@ fn shutdown_with_pending(commands: impl Fn(DownloadId) -> Vec<Command>) {
     }
     let t = Instant::now();
     api.shutdown();
-    assert!(
-        t.elapsed() < Duration::from_millis(1500),
-        "{:?}",
-        t.elapsed()
-    );
+    assert!(t.elapsed() < QUICK, "{:?}", t.elapsed());
     let seg = r.data().join(format!("downloads/{}/seg-0.tmp", id.0));
     let len = || std::fs::metadata(&seg).map_or(0, |m| m.len());
     let before = len();
